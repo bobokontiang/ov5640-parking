@@ -66,39 +66,32 @@ const WIZARD_PHASES: WizardPhase[] = [
   },
   {
     stepNum: 2,
-    shortTitle: '2. เปิด Bridge อัจฉริยะ',
-    title: 'ขั้นตอนที่ 2: เปิดตัว Bridge อัจฉริยะ (สแกน IP + เปิด Tunnel + ส่งลิงก์เข้าเว็บเอง)',
-    goal: 'เปลี่ยนจากเดิมที่ต้องนั่งก๊อปปี้ IP กล้องและลิงก์ .trycloudflare.com เอง มาเป็นดับเบิลคลิกไฟล์เดียว ตัว Bridge จะหา IP ใหม่ใน Wi-Fi ปัจจุบัน และยิงลิงก์กล้องขึ้นหน้าเว็บให้อัตโนมัติ',
+    shortTitle: '2. ไม่ต้องเปิดคอม (ส่งภาพตรง)',
+    title: 'ขั้นตอนที่ 2: ให้ ESP32-S3 ส่งภาพตรงเข้าเว็บ (ไม่ต้องเปิดคอม / ไม่ต้องเปิด CMD)',
+    goal: 'เพียงกรอกลิงก์เว็บหลัก + รหัสจับคู่ (BRIDGE_SYNC_SECRET) + ชื่อ Wi-Fi ในแท็บ Export & Code แล้วแฟลชลงบอร์ดครั้งเดียว หลังจากนั้นเสียบแค่พาวเวอร์แบงก์ ภาพก็จะเข้าเว็บอัตโนมัติ (ใช้ได้ทั้งที่บ้านและ PSUWIT WIFI)',
     items: [
       {
         id: 'w2-1',
-        actionTitle: 'ลงโปรแกรม 2 ตัวบนคอม (Node.js + Cloudflare Tunnel)',
+        actionTitle: 'กรอก Web Service URL + รหัสจับคู่ + Wi-Fi แล้วโหลดโค้ดไปแฟลช',
         whereToClick: [
-          '1. โหลดและติดตั้ง Node.js (LTS) จากเว็บ nodejs.org',
-          '2. เปิด cmd บน Windows แล้วรันคำสั่งด้านล่างเพื่อติดตั้ง cloudflared (ทำครั้งเดียว)',
+          '1. ไปที่แท็บ "Export & Code" ด้านบน -> เลือก "วิธีที่ 1: บอร์ดส่งภาพเข้าเว็บตรง (แนะนำ)"',
+          '2. ช่องที่ 1: ใส่ลิงก์เว็บ Render ของคุณ (เช่น https://ชื่อเว็บของคุณ.onrender.com)',
+          '3. ช่องที่ 2: ตั้งรหัสจับคู่ 8 ตัวขึ้นไปให้ตรงกับ BRIDGE_SYNC_SECRET บน Render',
+          '4. ช่องที่ 3 และ 4: ใส่ชื่อ Wi-Fi บ้าน และ Wi-Fi โรงเรียน (PSUWIT WIFI เว้นช่องรหัสว่างไว้)',
+          '5. กดปุ่มสีเขียว "ดาวน์โหลดโค้ดบอร์ดส่งตรงเข้าเว็บ (.ino + .h)" แล้วอัปโหลดลง ESP32-S3 ใน Arduino IDE',
         ],
-        command: 'winget install --id Cloudflare.cloudflared',
-        commandLabel: 'คำสั่งติดตั้ง cloudflared บน Windows',
+        note: 'หลังอัปโหลดรอบนี้ ถอดสายจากคอมแล้วเสียบหัวชาร์จหรือพาวเวอร์แบงก์ได้เลย ไม่ต้องเปิดโปรแกรมหรือหน้าจอดำ CMD บนคอมอีกต่อไปครับ!',
       },
       {
         id: 'w2-2',
-        actionTitle: 'ตั้งรหัสจับคู่ Bridge แล้วโหลดชุดไฟล์จากแท็บ Export & Code',
+        actionTitle: '(ทางเลือกเสริม) กรณีอยากได้ภาพวิดีโอลื่น 25fps ผ่านคอม',
         whereToClick: [
-          '1. ไปที่แท็บ "Export & Code" ด้านบน',
-          '2. ช่องที่ 1 (Web Service URL): เช็กว่าตรงกับลิงก์เว็บของคุณ (เช่น https://ชื่อเว็บของคุณ.onrender.com)',
-          '3. ช่องที่ 2 (Bridge Sync Key): ตั้งรหัสจับคู่ 8 ตัวขึ้นไป (เช่น mycam-2026) หากใช้ในหน้านี้ยังไม่ได้ตั้ง Env Var ให้กดปุ่มสีส้ม "ตั้งรหัสบนเว็บ" ข้างช่องได้เลย',
-          '4. กดปุ่มสีฟ้า "ดาวน์โหลดชุด Auto-Bridge 3 ไฟล์" แล้วนำ tunnel_bridge.mjs และ start_tunnel.bat ไปวางในโฟลเดอร์เดียวกันบน Desktop',
+          '1. หากวันไหนอยากเปิดสตรีมลื่น 25fps ค่อยสลับไปเลือก "วิธีที่ 2: สตรีมภาพลื่นผ่านคอม" ในแท็บ Export & Code',
+          '2. ลง Node.js + รันคำสั่งติดตั้ง cloudflared ด้านล่าง แล้วดับเบิลคลิกไฟล์ start_tunnel.bat บนคอมค้างไว้',
         ],
-      },
-      {
-        id: 'w2-3',
-        actionTitle: 'ดับเบิลคลิก start_tunnel.bat เพียงคลิกเดียวจบ!',
-        whereToClick: [
-          '1. ดับเบิลคลิกที่ไฟล์ start_tunnel.bat',
-          '2. ตัว Bridge จะสแกนหา IP กล้องใน Wi-Fi ปัจจุบันอัตโนมัติ (เจอแม้เพิ่งย้ายไป PSUWIT WIFI หรือ Hotspot!)',
-          '3. รอ 3-5 วินาที โปรแกรมจะเปิด cloudflared และพิมพ์ข้อความ [Auto-Sync] อัปเดตลิงก์กล้องขึ้นเว็บสำเร็จ!',
-        ],
-        note: 'ต้องเปิดหน้าจอดำนี้ค้างไว้ระหว่างใช้งาน (ย่อหน้าต่างได้) ตัว Bridge จะส่ง Heartbeat อัปเดตลิงก์ขึ้นเว็บทุก 30 วินาทีโดยอัตโนมัติ',
+        command: 'winget install --id Cloudflare.cloudflared',
+        commandLabel: 'คำสั่งติดตั้ง cloudflared บน Windows (ใช้เฉพาะวิธีที่ 2)',
+        note: 'สำหรับการใช้งานทั่วไป (วิธีที่ 1) ไม่ต้องติดตั้ง Node.js หรือ cloudflared บนคอมเลยครับ',
       },
     ],
   },
@@ -220,12 +213,12 @@ export function StepByStepGuideView({
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-4 space-y-1.5">
           <div className="flex items-center gap-2 font-semibold text-emerald-300">
             <Wifi className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>ย้ายไป PSUWIT WIFI ต้องตั้งค่าใหม่ไหม?</span>
+            <span>ย้ายไป PSUWIT WIFI ต้องเปิดคอมไหม?</span>
           </div>
           <p className="text-slate-300 leading-relaxed">
-            ไม่ต้องแฟลชโค้ดใหม่! กดเลือก Wi-Fi ใหม่จากมือถือผ่าน{' '}
-            <span className="font-mono text-white">OV5640-Setup</span> แล้วเปิด{' '}
-            <span className="font-mono text-white">start_tunnel.bat</span> ตัว Bridge จะสแกน IP + อัปเดตลิงก์ขึ้นเว็บให้เอง
+            ไม่ต้องเปิดคอม! เพียงใช้โค้ดโหมดส่งภาพตรง (.ino + .h) บอร์ดจะต่อ{' '}
+            <span className="font-mono text-white">PSUWIT WIFI</span> หรือเลือกผ่าน{' '}
+            <span className="font-mono text-white">OV5640-Setup</span> แล้วยิงภาพขึ้นเว็บเองทันที
           </p>
         </div>
       </div>

@@ -118,7 +118,10 @@ export function ExportStudioView({
   bridgeStatus,
   onRefreshBridgeStatus,
 }: ExportStudioViewProps) {
-  const [selectedFile, setSelectedFile] = useState<ExportFileId>('bridge');
+  const isCloudPushMode = config.uploadMode !== 'tunnel_bridge';
+  const [selectedFile, setSelectedFile] = useState<ExportFileId>(
+    isCloudPushMode ? 'ino' : 'bridge'
+  );
   const [viewMode, setViewMode] = useState<'annotated' | 'raw'>('annotated');
   const [copiedFile, setCopiedFile] = useState<string | null>(null);
   const [pinDraft, setPinDraft] = useState(config.webPin);
@@ -276,27 +279,96 @@ export function ExportStudioView({
       {/* Header */}
       <div className="space-y-1.5 border-b border-slate-800 pb-5">
         <h1 className="font-display text-2xl sm:text-3xl font-semibold text-slate-100">
-          ดาวน์โหลด Bridge อัจฉริยะ, โค้ด WiFiManager &amp; ไฟล์ Render Web Service
+          {isCloudPushMode
+            ? 'โหมดส่งภาพตรงจาก ESP32-S3 (ไม่ต้องเปิดคอม / ไม่ต้องเปิด CMD)'
+            : 'ดาวน์โหลด Bridge อัจฉริยะ, โค้ด WiFiManager & ไฟล์ Render Web Service'}
         </h1>
         <p className="text-sm text-slate-400">
-          ตั้งค่าเชื่อมเว็บหลักกับรหัสจับคู่ Bridge ด้านล่าง จากนั้นกดดาวน์โหลดไฟล์ไปรัน — ตัว Bridge จะสแกนหา IP กล้องใน Wi-Fi ใหม่และส่งลิงก์ขึ้นเว็บให้อัตโนมัติ
+          {isCloudPushMode
+            ? 'กรอกลิงก์เว็บ + รหัสจับคู่ + ชื่อ Wi-Fi ด้านล่าง แล้วกดดาวน์โหลดไฟล์ .ino + .h อัปโหลดลงบอร์ดครั้งเดียว — หลังจากนั้นเสียบแค่พาวเวอร์แบงก์หรือหัวชาร์จ ภาพก็ขึ้นเว็บให้ทุกคนดูได้ทันที'
+            : 'ตั้งค่าเชื่อมเว็บหลักกับรหัสจับคู่ Bridge ด้านล่าง จากนั้นกดดาวน์โหลดไฟล์ไปรันผ่านคอม — เหมาะสำหรับตอนต้องการภาพลื่น 25fps'}
         </p>
       </div>
 
-      {/* Live Bridge Status Strip */}
+      {/* Upload Mode Switcher */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <button
+          type="button"
+          onClick={() => {
+            onChangeConfig({ ...config, uploadMode: 'cloud_push' });
+            setSelectedFile('ino');
+          }}
+          className={`rounded-xl border p-4 text-left transition-colors cursor-pointer ${
+            isCloudPushMode
+              ? 'border-emerald-500 bg-emerald-950/25 text-slate-100'
+              : 'border-slate-800 bg-[#121826] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span className="text-sm font-semibold text-emerald-300">
+              วิธีที่ 1: บอร์ดส่งภาพเข้าเว็บตรง (แนะนำ)
+            </span>
+            {isCloudPushMode && (
+              <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                กำลังเลือก
+              </span>
+            )}
+          </div>
+          <p className="leading-relaxed text-slate-300">
+            ไม่ต้องเปิดคอม ไม่ต้องเปิด CMD ใช้ได้บน PSUWIT WIFI และดูพร้อมกันได้ไม่จำกัดจอ (~1–2 ภาพ/วินาที)
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onChangeConfig({ ...config, uploadMode: 'tunnel_bridge' });
+            setSelectedFile('bridge');
+          }}
+          className={`rounded-xl border p-4 text-left transition-colors cursor-pointer ${
+            !isCloudPushMode
+              ? 'border-sky-500 bg-sky-950/25 text-slate-100'
+              : 'border-slate-800 bg-[#121826] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span className="text-sm font-semibold text-sky-300">
+              วิธีที่ 2: สตรีมภาพลื่นผ่านคอม (Bridge + Tunnel)
+            </span>
+            {!isCloudPushMode && (
+              <span className="rounded bg-sky-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
+                กำลังเลือก
+              </span>
+            )}
+          </div>
+          <p className="leading-relaxed text-slate-300">
+            ได้ภาพวิดีโอลื่น 25fps แต่ต้องเปิดไฟล์ start_tunnel.bat บนคอมค้างไว้ระหว่างใช้งาน
+          </p>
+        </button>
+      </div>
+
+      {/* Live Camera / Bridge Status Strip */}
       <div className="rounded-xl border border-slate-800 bg-[#121826] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2.5">
           <Radio
-            className={`w-4 h-4 ${bridgeStatus?.online ? 'text-emerald-400' : 'text-slate-500'}`}
+            className={`w-4 h-4 ${
+              bridgeStatus?.cloudPushOnline || bridgeStatus?.online
+                ? 'text-emerald-400'
+                : 'text-slate-500'
+            }`}
             aria-hidden="true"
           />
-          {bridgeStatus?.online ? (
+          {bridgeStatus?.cloudPushOnline ? (
             <span className="text-emerald-300 font-medium">
-              Bridge ออนไลน์อยู่ · IP กล้อง {bridgeStatus.espLocalIp || 'LAN'} · ลิงก์ {bridgeStatus.tunnelUrl}
+              บอร์ดส่งภาพตรงเข้าเว็บออนไลน์อยู่ · IP {bridgeStatus.cloudEspIp || 'LAN'} · รับแล้ว {bridgeStatus.cloudFrameCount || 0} เฟรม (ล่าสุด {bridgeStatus.cloudLastFrameAgoSec ?? 0} วิก่อน)
+            </span>
+          ) : bridgeStatus?.online ? (
+            <span className="text-sky-300 font-medium">
+              Bridge ผ่านคอมออนไลน์อยู่ · IP กล้อง {bridgeStatus.espLocalIp || 'LAN'} · ลิงก์ {bridgeStatus.tunnelUrl}
             </span>
           ) : (
             <span className="text-slate-400">
-              สถานะ Bridge: ยังไม่พบสัญญาณ (เมื่อเปิด start_tunnel.bat บนคอม สถานะจะขึ้นเขียวและเว็บจะเปิดภาพเองอัตโนมัติ)
+              สถานะกล้อง: ยังไม่พบสัญญาณ (เมื่อแฟลชโค้ดแล้วเสียบไฟบอร์ด หรือเปิด start_tunnel.bat ระบบจะเชื่อมต่อเองอัตโนมัติ)
             </span>
           )}
         </div>
@@ -313,9 +385,9 @@ export function ExportStudioView({
         </div>
       </div>
 
-      {/* 3-Input Beginner Auto-Sync Setup Box */}
+      {/* Setup Box */}
       <section className="rounded-xl border border-slate-800 bg-[#121826] p-5 space-y-5">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
           <div>
             <label
               htmlFor="exp-web-url"
@@ -334,7 +406,7 @@ export function ExportStudioView({
               className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
             />
             <p className="mt-1 text-[11px] text-slate-400">
-              ระบบกรอกเว็บปัจจุบันให้แล้ว (ถ้าลง Render แล้ว ให้เปลี่ยนเป็นลิงก์ .onrender.com ของคุณ)
+              ใส่ลิงก์ https:// ของเว็บ Render ที่เปิดให้ทุกคนดู (บอร์ดจะยิงภาพเข้ามาที่ลิงก์นี้ตรงๆ)
             </p>
           </div>
 
@@ -343,7 +415,7 @@ export function ExportStudioView({
               htmlFor="exp-bridge-secret"
               className="block font-semibold text-slate-200 mb-1.5"
             >
-              2. รหัสจับคู่ Bridge (Bridge Sync Key)
+              2. รหัสจับคู่ (BRIDGE_SYNC_SECRET)
             </label>
             <div className="flex gap-2">
               <input
@@ -370,33 +442,128 @@ export function ExportStudioView({
             </div>
             <p className="mt-1 text-[11px] text-slate-400">
               {bridgeStatus?.secretSource === 'env'
-                ? 'บน Render/Secrets ให้กรอกรหัสตรงกับตัวแปร BRIDGE_SYNC_SECRET'
-                : 'ใส่รหัสนี้ให้ตรงกันทั้งในไฟล์ Bridge และใน Render (BRIDGE_SYNC_SECRET)'}
+                ? 'กรอกรหัสให้ตรงกับค่า BRIDGE_SYNC_SECRET ที่ตั้งไว้ใน Render'
+                : 'ใส่รหัส 8 ตัวขึ้นไปให้ตรงกับใน Render (BRIDGE_SYNC_SECRET) เพื่อกันคนอื่นยิงภาพปลอม'}
             </p>
           </div>
 
-          <div>
-            <label
-              htmlFor="exp-ip"
-              className="block font-semibold text-slate-200 mb-1.5"
-            >
-              3. IP กล้องสำรอง (ระบบสแกนใหม่ให้อัตโนมัติ)
-            </label>
-            <input
-              id="exp-ip"
-              type="text"
-              value={config.espLocalIp}
-              onChange={(e) =>
-                onChangeConfig({ ...config, espLocalIp: e.target.value })
-              }
-              placeholder="192.168.1.137"
-              className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
-            />
-            <p className="mt-1 text-[11px] text-slate-400">
-              เวลาย้าย Wi-Fi (เช่น PSUWIT WIFI) ตัว Bridge จะสแกนวงแลนหา IP ใหม่ให้เองอัตโนมัติ
-            </p>
-          </div>
+          {isCloudPushMode ? (
+            <div>
+              <label
+                htmlFor="exp-wifi1"
+                className="block font-semibold text-slate-200 mb-1.5"
+              >
+                3. ชื่อ Wi-Fi หลัก + รหัส (เช่น Wi-Fi บ้าน)
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  id="exp-wifi1"
+                  type="text"
+                  value={config.wifiSsid}
+                  onChange={(e) =>
+                    onChangeConfig({ ...config, wifiSsid: e.target.value })
+                  }
+                  placeholder="ชื่อ Wi-Fi บ้าน"
+                  className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                />
+                <input
+                  type="password"
+                  value={config.wifiPassword}
+                  onChange={(e) =>
+                    onChangeConfig({ ...config, wifiPassword: e.target.value })
+                  }
+                  placeholder="รหัสผ่าน"
+                  className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">
+                บอร์ดจะสลับเชื่อมให้อัตโนมัติเมื่ออยู่ที่บ้าน
+              </p>
+            </div>
+          ) : (
+            <div>
+              <label
+                htmlFor="exp-ip"
+                className="block font-semibold text-slate-200 mb-1.5"
+              >
+                3. IP กล้องสำรอง (ระบบสแกนใหม่ให้อัตโนมัติ)
+              </label>
+              <input
+                id="exp-ip"
+                type="text"
+                value={config.espLocalIp}
+                onChange={(e) =>
+                  onChangeConfig({ ...config, espLocalIp: e.target.value })
+                }
+                placeholder="192.168.1.137"
+                className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">
+                เวลาย้าย Wi-Fi ตัว Bridge จะสแกนวงแลนหา IP ใหม่ให้เองอัตโนมัติ
+              </p>
+            </div>
+          )}
         </div>
+
+        {isCloudPushMode && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs pt-3 border-t border-slate-800/80">
+            <div>
+              <label
+                htmlFor="exp-wifi2"
+                className="block font-semibold text-slate-200 mb-1.5"
+              >
+                4. ชื่อ Wi-Fi จุดที่ 2 (เช่น โรงเรียน PSUWIT WIFI)
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  id="exp-wifi2"
+                  type="text"
+                  value={config.secondaryWifiSsid || ''}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      secondaryWifiSsid: e.target.value,
+                    })
+                  }
+                  placeholder="เช่น PSUWIT WIFI"
+                  className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                />
+                <input
+                  type="password"
+                  value={config.secondaryWifiPassword || ''}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      secondaryWifiPassword: e.target.value,
+                    })
+                  }
+                  placeholder="เว้นว่างถ้าเป็น Open Wi-Fi"
+                  className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">
+                ถ้าเป็น Wi-Fi ไม่มีรหัส (Open) ให้เว้นช่องรหัสผ่านว่างไว้ บอร์ดจะต่อให้เอง
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-slate-800 bg-[#0B0F17] p-3 text-[11px] text-slate-300 space-y-1">
+              <div className="font-semibold text-emerald-300">
+                เช็กก่อนกดโหลดโค้ดไปแฟลชขึ้น ESP32-S3:
+              </div>
+              {(!config.webServiceUrl.trim() || !config.bridgeSyncSecret.trim()) ? (
+                <div className="text-amber-300">
+                  กรุณากรอกช่อง 1 (Web Service URL) และช่อง 2 (รหัสจับคู่) ให้ครบก่อนโหลด .ino ไม่อย่างนั้นบอร์ดจะยังไม่ส่งภาพขึ้นเว็บครับ
+                </div>
+              ) : (
+                <div className="text-slate-300">
+                  พร้อมแล้ว! โค้ด <span className="font-mono text-white">.ino</span> จะส่งภาพไปที่{' '}
+                  <span className="font-mono text-emerald-300">{config.webServiceUrl.trim()}</span>{' '}
+                  อัตโนมัติทุก ~0.75 วินาทีโดยไม่ต้องเปิดคอมเลย
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {claimMessage && (
           <div
@@ -412,38 +579,68 @@ export function ExportStudioView({
 
         {/* Download Actions */}
         <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-800">
-          <button
-            type="button"
-            onClick={handleDownloadBridgePack}
-            className="inline-flex items-center gap-2 rounded-lg bg-sky-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-sky-400 transition-colors cursor-pointer"
-          >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            <span>ดาวน์โหลดชุด Auto-Bridge 3 ไฟล์ (Bridge + .bat + render.yaml)</span>
-          </button>
+          {isCloudPushMode ? (
+            <>
+              <button
+                type="button"
+                onClick={handleDownloadArduinoPack}
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                <span>ดาวน์โหลดโค้ดบอร์ดส่งตรงเข้าเว็บ (.ino + .h)</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={handleDownloadArduinoPack}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-xs font-semibold text-slate-100 hover:bg-slate-700 transition-colors cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            <span>โหลดโค้ดบอร์ด WiFiManager (.ino + .h)</span>
-          </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerDownload(
+                    'render.yaml',
+                    rawContentById('render_yaml'),
+                    'text/yaml;charset=utf-8'
+                  )
+                }
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-xs font-semibold text-slate-100 hover:bg-slate-700 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-sky-400" aria-hidden="true" />
+                <span>โหลด render.yaml (สำหรับ Render)</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={handleDownloadBridgePack}
+                className="inline-flex items-center gap-2 rounded-lg bg-sky-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-sky-400 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                <span>ดาวน์โหลดชุด Auto-Bridge 3 ไฟล์ (Bridge + .bat + render.yaml)</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              triggerDownload(
-                'start_tunnel.sh',
-                rawContentById('linux_sh'),
-                'text/x-shellscript;charset=utf-8'
-              )
-            }
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-[#0B0F17] px-4 py-3 text-xs font-medium text-slate-300 hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-sky-400" aria-hidden="true" />
-            <span>โหลดตัวเปิด Mac/Pi (.sh)</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleDownloadArduinoPack}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-xs font-semibold text-slate-100 hover:bg-slate-700 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                <span>โหลดโค้ดบอร์ด WiFiManager (.ino + .h)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  triggerDownload(
+                    'start_tunnel.sh',
+                    rawContentById('linux_sh'),
+                    'text/x-shellscript;charset=utf-8'
+                  )
+                }
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-[#0B0F17] px-4 py-3 text-xs font-medium text-slate-300 hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-sky-400" aria-hidden="true" />
+                <span>โหลดตัวเปิด Mac/Pi (.sh)</span>
+              </button>
+            </>
+          )}
         </div>
 
         {/* Optional Extra Config */}

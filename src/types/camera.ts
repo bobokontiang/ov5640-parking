@@ -125,9 +125,14 @@ export interface BridgeLiveStatus {
   lastSeenAgoSec: number | null;
   secretConfigured: boolean;
   secretSource: 'env' | 'claimed' | 'none';
+  cloudPushOnline?: boolean;
+  cloudLastFrameAgoSec?: number | null;
+  cloudEspIp?: string;
+  cloudFrameCount?: number;
 }
 
 export interface ExportConfig {
+  uploadMode?: 'cloud_push' | 'tunnel_bridge';
   tunnelUrl: string;
   espLocalIp: string;
   bridgePort: number;

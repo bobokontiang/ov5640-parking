@@ -365,11 +365,13 @@ export function LiveMonitorView({
           <p className="font-mono text-xs text-slate-500 truncate max-w-2xl">
             {bridgeStatus?.online
               ? `ซิงค์ลิงก์กล้องอัตโนมัติจาก Bridge (${bridgeStatus.espLocalIp || 'LAN'} · อัปเดต ${bridgeStatus.lastSeenAgoSec ?? 0} วิที่แล้ว)`
-              : isAdmin
-                ? profile.baseUrl || 'ยังไม่ได้เชื่อม Bridge — เปิดโปรแกรม start_tunnel.bat เพื่อซิงค์ลิงก์กล้องอัตโนมัติ'
-                : hasCloudConfig
-                  ? 'รับการตั้งค่ากล้องและช่องจอดออนไลน์อัตโนมัติ (รอสัญญาณ Bridge หรือแสดงภาพที่แอดมินตั้งไว้)'
-                  : 'กำลังรอสัญญาณภาพสดอัตโนมัติจากตัว Bridge (ไม่ต้องกรอก URL)'}
+              : bridgeStatus?.cloudPushOnline
+                ? `ส่งภาพตรงจาก ESP32-S3 เข้าเว็บอัตโนมัติ (ไม่ต้องเปิดคอม/CMD · ${bridgeStatus.cloudEspIp || 'Wi-Fi'} · อัปเดต ${bridgeStatus.cloudLastFrameAgoSec ?? 0} วิที่แล้ว)`
+                : isAdmin
+                  ? profile.baseUrl || 'เสียบไฟบอร์ด ESP32-S3 (โหมดส่งภาพตรงขึ้นเว็บ) หรือเปิด start_tunnel.bat เพื่อเริ่มใช้งาน'
+                  : hasCloudConfig
+                    ? 'รับการตั้งค่ากล้องและช่องจอดออนไลน์อัตโนมัติ (รอสัญญาณภาพจากกล้องหรือแสดงภาพที่แอดมินตั้งไว้)'
+                    : 'กำลังรอสัญญาณภาพสดจากบอร์ด ESP32-S3 อัตโนมัติ (ไม่ต้องกรอก URL)'}
           </p>
         </div>
 
@@ -784,8 +786,8 @@ export function LiveMonitorView({
                   </h3>
                   <p className="text-xs leading-relaxed text-slate-400">
                     {isAdmin
-                      ? 'เปิดโปรแกรม start_tunnel.bat บนคอมเพื่อส่งลิงก์เข้าเว็บนี้ให้อัตโนมัติ หรือทดลอง AI สแกนพื้นที่จากภาพตัวอย่างได้ทันที'
-                      : 'ผู้เยี่ยมชมไม่ต้องกรอก URL ใดๆ ทันทีที่เปิดกล้องและตัว Bridge ภาพสดจากกล้องจะแสดงขึ้นเองอัตโนมัติ'}
+                      ? 'เสียบไฟให้บอร์ด ESP32-S3 เพื่อส่งภาพขึ้นเว็บนี้โดยตรง (ไม่ต้องเปิดคอม/CMD) หรือทดลอง AI สแกนพื้นที่จากภาพตัวอย่างได้ทันที'
+                      : 'ผู้เยี่ยมชมไม่ต้องกรอก URL ใดๆ ทันทีที่เสียบไฟบอร์ด ESP32-S3 ภาพจากกล้องจะแสดงขึ้นเองอัตโนมัติ'}
                   </p>
                 </div>
                 {isAdmin && (

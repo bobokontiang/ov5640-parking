@@ -148,6 +148,150 @@ function isBridgeAlive(): boolean {
   return Date.now() - liveBridgeState.lastHeartbeatAt <= BRIDGE_TTL_MS;
 }
 
+const CLOUD_CAM_TTL_MS = 35_000;
+const ADMIN_EMAIL = 'bobokontiang@gmail.com';
+const CAM_CONTROL_BOUNDS: Record<string, [number, number]> = {
+  framesize: [0, 21],
+  quality: [4, 63],
+  brightness: [-3, 3],
+  contrast: [-3, 3],
+  saturation: [-4, 4],
+  sharpness: [-3, 3],
+  denoise: [0, 8],
+  ae_level: [-5, 5],
+  gainceiling: [0, 6],
+  special_effect: [0, 6],
+  awb: [0, 1],
+  awb_gain: [0, 1],
+  wb_mode: [0, 4],
+  aec: [0, 1],
+  aec2: [0, 1],
+  agc: [0, 1],
+  raw_gma: [0, 1],
+  lenc: [0, 1],
+  hmirror: [0, 1],
+  vflip: [0, 1],
+  bpc: [0, 1],
+  wpc: [0, 1],
+  colorbar: [0, 1],
+  xclk: [5, 24],
+};
+
+let cloudCamFrame: Buffer | null = null;
+let cloudCamFrameAt = 0;
+let cloudCamEspIp = '';
+let cloudCamStation = '';
+let cloudCamFrameCount = 0;
+const cloudStreamClients = new Set<Response>();
+const pendingCamCommands = new Map<string, number>();
+const cloudCameraStatusSnapshot: Record<string, number> = {
+  xclk: 20,
+  framesize: 8,
+  quality: 12,
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  sharpness: 0,
+  denoise: 0,
+  ae_level: 0,
+  gainceiling: 0,
+  special_effect: 0,
+  awb: 1,
+  awb_gain: 1,
+  wb_mode: 0,
+  aec: 1,
+  aec2: 0,
+  agc: 1,
+  raw_gma: 1,
+  lenc: 1,
+  hmirror: 1,
+  vflip: 0,
+  bpc: 1,
+  wpc: 1,
+  colorbar: 0,
+};
+
+const verifiedAdminTokenCache = new Map<string, { email: string; expiresAt: number }>();
+
+function getFirebaseWebApiKey(): string {
+  try {
+    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return '';
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { apiKey?: unknown };
+    return typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+async function verifyAdminBearerToken(authHeader: unknown): Promise<boolean> {
+  if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+    return false;
+  }
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length > 4096) return false;
+
+  const tokenHash = crypto.createHash('sha256').update(idToken).digest('hex');
+  const cached = verifiedAdminTokenCache.get(tokenHash);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.email === ADMIN_EMAIL;
+  }
+
+  const apiKey = getFirebaseWebApiKey();
+  if (!apiKey) return false;
+
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!res.ok) return false;
+    const data = (await res.json()) as {
+      users?: Array<{ email?: unknown; emailVerified?: unknown }>;
+    };
+    const user = Array.isArray(data.users) ? data.users[0] : null;
+    const email = typeof user?.email === 'string' ? user.email.toLowerCase().trim() : '';
+    const verified = Boolean(user?.emailVerified);
+    if (verified && email === ADMIN_EMAIL) {
+      verifiedAdminTokenCache.set(tokenHash, {
+        email,
+        expiresAt: Date.now() + 5 * 60_000,
+      });
+      if (verifiedAdminTokenCache.size > 100) {
+        verifiedAdminTokenCache.clear();
+      }
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isCloudCamAlive(): boolean {
+  if (!cloudCamFrame || cloudCamFrameAt === 0) return false;
+  return Date.now() - cloudCamFrameAt <= CLOUD_CAM_TTL_MS;
+}
+
+function writeCloudStreamFrame(res: Response, frame: Buffer): boolean {
+  if (res.destroyed || res.writableEnded) return false;
+  if (res.writableLength > 512 * 1024) return true;
+  const header = Buffer.from(
+    `\r\n--ov5640cloud\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`
+  );
+  try {
+    res.write(header);
+    res.write(frame);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 interface VehicleClusterInput {
   cx: number;
   cy: number;
@@ -215,6 +359,7 @@ async function startServer() {
 
   app.get('/api/bridge/status', (_req: Request, res: Response) => {
     const online = isBridgeAlive();
+    const cloudPushOnline = isCloudCamAlive();
     const envSet = Boolean(getConfiguredEnvSecret());
     const claimedSet = Boolean(claimedSecretRecord);
     const lastHeartbeatAt = liveBridgeState?.lastHeartbeatAt ?? null;
@@ -222,27 +367,193 @@ async function startServer() {
       bridgeOnline: online,
       tunnelUrl: online && liveBridgeState ? liveBridgeState.tunnelUrl : '',
       espLocalIp: liveBridgeState?.espLocalIp || '',
-      stationName: liveBridgeState?.stationName || '',
+      stationName: liveBridgeState?.stationName || cloudCamStation || '',
       lastHeartbeatAt,
       lastSeenAgoSec:
         lastHeartbeatAt !== null ? Math.max(0, Math.round((Date.now() - lastHeartbeatAt) / 1000)) : null,
       secretConfigured: envSet || claimedSet,
       secretSource: envSet ? 'env' : claimedSet ? 'claimed' : 'none',
+      cloudPushOnline,
+      cloudLastFrameAgoSec:
+        cloudCamFrameAt > 0 ? Math.max(0, Math.round((Date.now() - cloudCamFrameAt) / 1000)) : null,
+      cloudEspIp: cloudCamEspIp,
+      cloudFrameCount: cloudCamFrameCount,
     });
   });
 
   app.get('/api/bridge/live-url', (_req: Request, res: Response) => {
     const online = isBridgeAlive();
+    const cloudPushOnline = isCloudCamAlive();
     const lastHeartbeatAt = liveBridgeState?.lastHeartbeatAt ?? null;
     res.json({
       online,
       tunnelUrl: online && liveBridgeState ? liveBridgeState.tunnelUrl : '',
-      espLocalIp: online && liveBridgeState ? liveBridgeState.espLocalIp : '',
-      stationName: online && liveBridgeState ? liveBridgeState.stationName : '',
+      espLocalIp: online && liveBridgeState ? liveBridgeState.espLocalIp : cloudCamEspIp,
+      stationName: online && liveBridgeState ? liveBridgeState.stationName : cloudCamStation,
       lastHeartbeatAt,
       lastSeenAgoSec:
         lastHeartbeatAt !== null ? Math.max(0, Math.round((Date.now() - lastHeartbeatAt) / 1000)) : null,
+      cloudPushOnline,
+      cloudStreamPath: cloudPushOnline ? '/api/cam/stream' : '',
     });
+  });
+
+  // Direct ESP32-S3 Cloud Push Endpoints (no laptop/CMD required)
+  app.post(
+    '/api/cam/frame',
+    express.raw({ type: ['image/jpeg', 'application/octet-stream'], limit: '1500kb' }),
+    (req: Request, res: Response) => {
+      if (!getConfiguredEnvSecret() && !claimedSecretRecord) {
+        res.status(503).json({
+          error: 'ยังไม่ได้ตั้งค่ารหัสจับคู่บนเซิร์ฟเวอร์ (BRIDGE_SYNC_SECRET)',
+        });
+        return;
+      }
+
+      const headerSecret = req.headers['x-bridge-secret'];
+      const providedSecret = typeof headerSecret === 'string' ? headerSecret : '';
+      if (!verifyBridgeSecret(providedSecret)) {
+        res.status(401).json({ error: 'Bridge Sync Key ไม่ถูกต้อง' });
+        return;
+      }
+
+      const buf = req.body;
+      if (!Buffer.isBuffer(buf) || buf.length < 200 || buf[0] !== 0xff || buf[1] !== 0xd8) {
+        res.status(400).json({ error: 'Invalid JPEG payload' });
+        return;
+      }
+
+      cloudCamFrame = Buffer.from(buf);
+      cloudCamFrameAt = Date.now();
+      cloudCamFrameCount += 1;
+
+      const rawIp = typeof req.headers['x-camera-ip'] === 'string' ? req.headers['x-camera-ip'].trim() : '';
+      if (/^[a-zA-Z0-9.:-]{1,64}$/.test(rawIp)) {
+        cloudCamEspIp = rawIp;
+      }
+      const rawStation =
+        typeof req.headers['x-station-name'] === 'string' ? req.headers['x-station-name'].trim() : '';
+      if (rawStation) {
+        cloudCamStation = rawStation.slice(0, 120);
+      }
+
+      for (const client of cloudStreamClients) {
+        if (!writeCloudStreamFrame(client, cloudCamFrame)) {
+          cloudStreamClients.delete(client);
+        }
+      }
+
+      const commands = Array.from(pendingCamCommands.entries()).map(([varName, val]) => ({
+        var: varName,
+        val,
+      }));
+      pendingCamCommands.clear();
+
+      res.json({
+        ok: true,
+        frameCount: cloudCamFrameCount,
+        commands,
+      });
+    }
+  );
+
+  app.get('/api/cam/stream', (req: Request, res: Response) => {
+    res.writeHead(200, {
+      'Content-Type': 'multipart/x-mixed-replace; boundary=ov5640cloud',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Pragma: 'no-cache',
+      Connection: 'close',
+    });
+
+    cloudStreamClients.add(res);
+
+    if (cloudCamFrame && Date.now() - cloudCamFrameAt < 45_000) {
+      writeCloudStreamFrame(res, cloudCamFrame);
+    }
+
+    const keepaliveTimer = setInterval(() => {
+      if (res.destroyed || res.writableEnded) {
+        clearInterval(keepaliveTimer);
+        cloudStreamClients.delete(res);
+        return;
+      }
+      if (cloudCamFrame && Date.now() - cloudCamFrameAt >= 8000 && Date.now() - cloudCamFrameAt < 45_000) {
+        writeCloudStreamFrame(res, cloudCamFrame);
+      }
+    }, 10_000);
+
+    req.on('close', () => {
+      clearInterval(keepaliveTimer);
+      cloudStreamClients.delete(res);
+    });
+  });
+
+  const handleLatestCloudJpeg = (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
+    if (!cloudCamFrame || Date.now() - cloudCamFrameAt > 45_000) {
+      res.status(404).json({ error: 'ยังไม่ได้รับภาพจากบอร์ด ESP32-S3' });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.send(cloudCamFrame);
+  };
+
+  app.get('/api/cam/latest.jpg', handleLatestCloudJpeg);
+  app.get('/api/cam/capture', handleLatestCloudJpeg);
+
+  app.get('/api/cam/status', (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const online = isCloudCamAlive();
+    res.json({
+      ...cloudCameraStatusSnapshot,
+      online,
+      espLocalIp: cloudCamEspIp,
+      stationName: cloudCamStation,
+      lastFrameAt: cloudCamFrameAt || null,
+      lastFrameAgoSec:
+        cloudCamFrameAt > 0 ? Math.max(0, Math.round((Date.now() - cloudCamFrameAt) / 1000)) : null,
+      frameCount: cloudCamFrameCount,
+    });
+  });
+
+  app.post('/api/cam/control', async (req: Request, res: Response) => {
+    const headerSecret = req.headers['x-bridge-secret'];
+    const secretOk =
+      typeof headerSecret === 'string' && verifyBridgeSecret(headerSecret);
+    const adminOk = secretOk
+      ? true
+      : await verifyAdminBearerToken(req.headers.authorization);
+
+    if (!adminOk) {
+      res.status(401).json({ error: 'กรุณาเข้าสู่ระบบแอดมินก่อนปรับค่ากล้อง' });
+      return;
+    }
+
+    const body = (req.body || {}) as { var?: unknown; val?: unknown };
+    const varName = typeof body.var === 'string' ? body.var.trim() : '';
+    const bounds = CAM_CONTROL_BOUNDS[varName];
+    if (!bounds) {
+      res.status(400).json({ error: 'คำสั่งปรับค่ากล้องไม่ถูกต้อง' });
+      return;
+    }
+
+    const numVal = Number(body.val);
+    if (!Number.isFinite(numVal)) {
+      res.status(400).json({ error: 'ค่าที่ส่งมาต้องเป็นตัวเลข' });
+      return;
+    }
+    const clampedVal = Math.max(bounds[0], Math.min(bounds[1], Math.round(numVal)));
+
+    cloudCameraStatusSnapshot[varName] = clampedVal;
+    if (pendingCamCommands.size >= 30 && !pendingCamCommands.has(varName)) {
+      const oldestKey = pendingCamCommands.keys().next().value;
+      if (oldestKey) pendingCamCommands.delete(oldestKey);
+    }
+    pendingCamCommands.set(varName, clampedVal);
+
+    res.json({ ok: true, var: varName, val: clampedVal });
   });
 
   app.post('/api/bridge/claim-secret', (req: Request, res: Response) => {

@@ -52,6 +52,7 @@ const DEFAULT_PROFILE: ConnectionProfile = {
 };
 
 const DEFAULT_EXPORT_CONFIG: ExportConfig = {
+  uploadMode: 'cloud_push',
   tunnelUrl: '',
   espLocalIp: '192.168.1.137',
   bridgePort: 8080,
@@ -103,6 +104,8 @@ export default function App() {
   const lastAppliedBridgeUrlRef = useRef<string>('');
   const bridgeStatusRef = useRef<BridgeLiveStatus | null>(null);
   bridgeStatusRef.current = bridgeStatus;
+  const authUserRef = useRef<User | null>(null);
+  authUserRef.current = authUser;
 
   const [profile, setProfile] = useState<ConnectionProfile>(() =>
     readStorage<ConnectionProfile>(STORAGE_KEYS.profile, DEFAULT_PROFILE)
@@ -218,16 +221,21 @@ export default function App() {
     (cfg: OnlineStationConfig) => {
       const prevProfile = profileRef.current;
       const activeBridge = bridgeStatusRef.current;
+      const bridgeHasLiveCam = Boolean(
+        (activeBridge?.online && activeBridge.tunnelUrl) ||
+          activeBridge?.cloudPushOnline
+      );
       const effectiveBaseUrl =
-        !cfg.usePreviewDemo &&
-        activeBridge?.online &&
-        activeBridge.tunnelUrl &&
-        cfg.useUnifiedProxy
-          ? activeBridge.tunnelUrl
+        (!cfg.usePreviewDemo || bridgeHasLiveCam) && cfg.useUnifiedProxy
+          ? activeBridge?.online && activeBridge.tunnelUrl
+            ? activeBridge.tunnelUrl
+            : activeBridge?.cloudPushOnline
+              ? '/api/cam'
+              : cfg.streamBaseUrl
           : cfg.streamBaseUrl;
 
       const sameStreamTarget =
-        !cfg.usePreviewDemo &&
+        (!cfg.usePreviewDemo || bridgeHasLiveCam) &&
         isStreamingRef.current &&
         prevProfile.baseUrl.trim() === effectiveBaseUrl.trim() &&
         prevProfile.streamUrlOverride.trim() === cfg.streamUrlOverride.trim() &&
@@ -261,7 +269,7 @@ export default function App() {
         effectiveBaseUrl.trim() ||
         (!cfg.useUnifiedProxy && cfg.streamUrlOverride.trim())
       ) {
-        if (cfg.usePreviewDemo) {
+        if (cfg.usePreviewDemo && !bridgeHasLiveCam) {
           setIsStreaming(false);
           setConnectionState('preview');
         } else {
@@ -356,6 +364,10 @@ export default function App() {
         lastSeenAgoSec?: number | null;
         secretConfigured?: boolean;
         secretSource?: 'env' | 'claimed' | 'none';
+        cloudPushOnline?: boolean;
+        cloudLastFrameAgoSec?: number | null;
+        cloudEspIp?: string;
+        cloudFrameCount?: number;
       };
 
       const nextStatus: BridgeLiveStatus = {
@@ -367,25 +379,37 @@ export default function App() {
         lastSeenAgoSec: typeof data.lastSeenAgoSec === 'number' ? data.lastSeenAgoSec : null,
         secretConfigured: Boolean(data.secretConfigured),
         secretSource: data.secretSource || 'none',
+        cloudPushOnline: Boolean(data.cloudPushOnline),
+        cloudLastFrameAgoSec:
+          typeof data.cloudLastFrameAgoSec === 'number' ? data.cloudLastFrameAgoSec : null,
+        cloudEspIp: typeof data.cloudEspIp === 'string' ? data.cloudEspIp : '',
+        cloudFrameCount: typeof data.cloudFrameCount === 'number' ? data.cloudFrameCount : 0,
       };
       setBridgeStatus(nextStatus);
 
-      if (nextStatus.online && nextStatus.tunnelUrl) {
-        const isNewTunnel = nextStatus.tunnelUrl !== lastAppliedBridgeUrlRef.current;
+      const autoTargetUrl =
+        nextStatus.online && nextStatus.tunnelUrl
+          ? nextStatus.tunnelUrl
+          : nextStatus.cloudPushOnline
+            ? '/api/cam'
+            : '';
+
+      if (autoTargetUrl) {
+        const isNewTarget = autoTargetUrl !== lastAppliedBridgeUrlRef.current;
         const alreadyShowingSameStream =
           isStreamingRef.current &&
           profileRef.current.useUnifiedProxy &&
-          profileRef.current.baseUrl.trim() === nextStatus.tunnelUrl;
+          profileRef.current.baseUrl.trim() === autoTargetUrl;
 
-        lastAppliedBridgeUrlRef.current = nextStatus.tunnelUrl;
+        lastAppliedBridgeUrlRef.current = autoTargetUrl;
 
-        if (!alreadyShowingSameStream || isNewTunnel) {
+        if (!alreadyShowingSameStream || isNewTarget) {
           setProfile((prev) =>
-            prev.baseUrl === nextStatus.tunnelUrl && prev.useUnifiedProxy
+            prev.baseUrl === autoTargetUrl && prev.useUnifiedProxy
               ? prev
               : {
                   ...prev,
-                  baseUrl: nextStatus.tunnelUrl,
+                  baseUrl: autoTargetUrl,
                   useUnifiedProxy: true,
                 }
           );
@@ -406,7 +430,7 @@ export default function App() {
     void fetchBridgeStatus();
     const timer = window.setInterval(() => {
       void fetchBridgeStatus();
-    }, 15000);
+    }, 8000);
     return () => window.clearInterval(timer);
   }, [fetchBridgeStatus]);
 
@@ -522,7 +546,11 @@ export default function App() {
     try {
       const syncedBaseUrl =
         profile.baseUrl.trim() ||
-        (bridgeStatus?.online ? bridgeStatus.tunnelUrl.trim() : '');
+        (bridgeStatus?.online
+          ? bridgeStatus.tunnelUrl.trim()
+          : bridgeStatus?.cloudPushOnline
+            ? '/api/cam'
+            : '');
       const usePreview =
         connectionState === 'preview' ||
         (!syncedBaseUrl &&
@@ -576,20 +604,19 @@ export default function App() {
 
   const handleConnectAndSync = useCallback(async () => {
     if (!isAdmin) return;
-    if (!profile.baseUrl.trim()) {
-      setConnectionState('error');
-      setErrorDetail(
-        'กรุณากรอก Tunnel URL (https://....trycloudflare.com) หรือ Local IP ของ ESP32 ก่อนกดเชื่อมต่อ'
-      );
-      return;
-    }
+    const activeBridge = bridgeStatusRef.current;
+    const effectiveBaseUrl =
+      profile.baseUrl.trim() ||
+      (activeBridge?.online && activeBridge.tunnelUrl
+        ? activeBridge.tunnelUrl.trim()
+        : '/api/cam');
 
     setConnectionState('connecting');
     setErrorDetail('');
 
     try {
       const url = buildEndpointUrl(
-        profile.baseUrl,
+        effectiveBaseUrl,
         '/status',
         profile.accessToken
       );
@@ -598,9 +625,21 @@ export default function App() {
         throw new Error('Token ไม่ถูกต้อง (401 Unauthorized)');
       }
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status} จากกล้องหรือ Tunnel`);
+        throw new Error(`HTTP ${res.status} จากกล้องหรือเซิร์ฟเวอร์`);
       }
       const data = await res.json();
+      if (effectiveBaseUrl === '/api/cam' && data && data.online === false) {
+        throw new Error(
+          'ยังไม่ได้รับภาพจากบอร์ด ESP32-S3 โดยตรง (เสียบไฟบอร์ดและเช็ก Web Service URL + รหัสจับคู่ในโค้ด .ino)'
+        );
+      }
+      if (profile.baseUrl.trim() !== effectiveBaseUrl) {
+        setProfile((prev) => ({
+          ...prev,
+          baseUrl: effectiveBaseUrl,
+          useUnifiedProxy: true,
+        }));
+      }
       setStatus((prev) => ({
         ...prev,
         ...data,
@@ -614,9 +653,7 @@ export default function App() {
         err instanceof Error ? err.message : 'ไม่สามารถติดต่อกล้องได้';
       setConnectionState('error');
       setIsStreaming(false);
-      setErrorDetail(
-        `เชื่อมต่อไม่สำเร็จ: ${message} (ตรวจสอบว่าเปิด Bridge + cloudflared แล้ว หรือหากเข้าจาก HTTPS ให้ใช้ลิงก์ https:// ของ Tunnel)`
-      );
+      setErrorDetail(`เชื่อมต่อไม่สำเร็จ: ${message}`);
     }
   }, [isAdmin, profile, markDirty]);
 
@@ -669,6 +706,24 @@ export default function App() {
     }
   }, [connectionState, isAdmin, isStreaming, profile]);
 
+  const sendCloudControlCommand = useCallback(
+    async (varName: string, val: number): Promise<boolean> => {
+      const user = authUserRef.current;
+      if (!user) return false;
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/cam/control', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ var: varName, val }),
+      });
+      return res.ok;
+    },
+    []
+  );
+
   const handleUpdateControl = useCallback(
     (key: keyof OV5640Status, value: number) => {
       if (!isAdmin) return;
@@ -685,6 +740,13 @@ export default function App() {
 
       debounceTimers.current[key] = window.setTimeout(async () => {
         try {
+          if (profile.baseUrl.trim() === '/api/cam') {
+            const ok = await sendCloudControlCommand(key, value);
+            if (!ok) {
+              setErrorDetail(`ส่งคำสั่งปรับค่า ${key} ให้บอร์ดไม่สำเร็จ`);
+            }
+            return;
+          }
           const url = buildEndpointUrl(
             profile.baseUrl,
             `/control?var=${encodeURIComponent(key)}&val=${encodeURIComponent(value)}`,
@@ -696,12 +758,12 @@ export default function App() {
           }
         } catch {
           setErrorDetail(
-            `ส่งคำสั่งปรับค่า ${key} ไม่สำเร็จ (ตรวจสอบการเชื่อมต่อ Tunnel / Bridge)`
+            `ส่งคำสั่งปรับค่า ${key} ไม่สำเร็จ (ตรวจสอบการเชื่อมต่อกล้อง)`
           );
         }
       }, 140);
     },
-    [connectionState, isAdmin, markDirty, profile]
+    [connectionState, isAdmin, markDirty, profile, sendCloudControlCommand]
   );
 
   const handleSetXclk = useCallback(
@@ -712,6 +774,10 @@ export default function App() {
       markDirty();
       if (connectionState === 'preview' || !profile.baseUrl.trim()) return;
       try {
+        if (profile.baseUrl.trim() === '/api/cam') {
+          await sendCloudControlCommand('xclk', clamped);
+          return;
+        }
         const url = buildEndpointUrl(
           profile.baseUrl,
           `/xclk?xclk=${encodeURIComponent(clamped)}`,
@@ -722,7 +788,7 @@ export default function App() {
         setErrorDetail('ปรับความถี่ XCLK ไม่สำเร็จ');
       }
     },
-    [connectionState, isAdmin, markDirty, profile]
+    [connectionState, isAdmin, markDirty, profile, sendCloudControlCommand]
   );
 
   const handleResetDefaults = useCallback(async () => {
@@ -757,6 +823,10 @@ export default function App() {
     ];
     for (const key of keys) {
       try {
+        if (profile.baseUrl.trim() === '/api/cam') {
+          await sendCloudControlCommand(key, DEFAULT_OV5640_STATUS[key]);
+          continue;
+        }
         const url = buildEndpointUrl(
           profile.baseUrl,
           `/control?var=${key}&val=${DEFAULT_OV5640_STATUS[key]}`,
@@ -767,7 +837,7 @@ export default function App() {
         // Continue resetting remaining params
       }
     }
-  }, [connectionState, isAdmin, markDirty, profile]);
+  }, [connectionState, isAdmin, markDirty, profile, sendCloudControlCommand]);
 
   const handleCaptureStill = useCallback(async () => {
     if (!isAdmin) return;

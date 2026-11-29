@@ -25,10 +25,15 @@ export function generateArduinoSketchLines(config: ExportConfig): AnnotatedLine[
   const homePass = escapeJsString(config.wifiPassword || '');
   const schoolSsid = escapeJsString((config.secondaryWifiSsid || '').trim());
   const schoolPass = escapeJsString(config.secondaryWifiPassword || '');
+  const cloudUrl = escapeJsString((config.webServiceUrl || '').trim().replace(/\/+$/, ''));
+  const cloudSecret = escapeJsString((config.bridgeSyncSecret || '').trim());
+  const stationTitle = escapeJsString((config.cameraTitle || 'OV5640 Remote Camera').trim());
+  const cloudPushEnabled =
+    config.uploadMode !== 'tunnel_bridge' && Boolean(cloudUrl) && Boolean(cloudSecret) ? 1 : 0;
 
   return [
     {
-      section: '1. นำเข้าไลบรารีที่จำเป็น (รองรับ WiFiMulti บ้าน+โรงเรียน + WiFiManager มือถือ + mDNS)',
+      section: '1. นำเข้าไลบรารีที่จำเป็น (รองรับส่งภาพขึ้นเว็บตรงไม่ต้องเปิดคอม + WiFiMulti + WiFiManager)',
       code: '#include "esp_camera.h"',
       explain: 'เรียกใช้ไลบรารีหลักสำหรับควบคุมเซนเซอร์กล้อง OV5640 บนบอร์ด ESP32-S3',
     },
@@ -45,6 +50,14 @@ export function generateArduinoSketchLines(config: ExportConfig): AnnotatedLine[
       explain: 'ไลบรารีตั้งค่า Wi-Fi ผ่านมือถือ (ติดตั้งจาก Library Manager ชื่อ "WiFiManager by tzapu")',
     },
     {
+      code: '#include <WiFiClientSecure.h>',
+      explain: 'ตัวเชื่อม HTTPS ในตัว ESP32 สำหรับส่งภาพตรงขึ้นเว็บ Render (ไม่ต้องลงไลบรารีเพิ่ม)',
+    },
+    {
+      code: '#include <HTTPClient.h>',
+      explain: 'ตัวส่งคำขอ HTTP/HTTPS POST ภาพนิ่งขึ้นเซิร์ฟเวอร์ (ไม่ต้องเปิดคอม/CMD ค้างไว้!)',
+    },
+    {
       code: '#include <ESPmDNS.h>',
       explain: 'ไลบรารี mDNS ให้คอมค้นหากล้องเจอที่ชื่อ http://ov5640-cam.local แม้เลข IP จะเปลี่ยน',
     },
@@ -58,17 +71,49 @@ export function generateArduinoSketchLines(config: ExportConfig): AnnotatedLine[
         'กำหนดรหัส Token ลับ (ถ้าใส่ไว้ ระบบจะบังคับให้เว็บส่ง ?token=... มาด้วยทุกครั้งเพื่อกันคนนอกแอบดู)',
     },
     {
-      code: '#include "app_httpd_remote.h"',
-      explain: 'นำเข้าไฟล์เซิร์ฟเวอร์ที่เราสร้างคู่กัน (รองรับ CORS + Token สำหรับ Cloudflare Tunnel)',
+      code: `#define ENABLE_CLOUD_PUSH ${cloudPushEnabled}`,
+      explain: '1 = บอร์ดส่งภาพขึ้นเว็บ Render เองโดยตรงไม่ต้องเปิดคอม, 0 = ใช้ผ่านโปรแกรม Bridge บนคอม',
     },
     {
-      section: '2. ตัวจัดการ Wi-Fi อัตโนมัติ (จำทั้ง Wi-Fi บ้าน + Open Wi-Fi โรงเรียน + เลือกผ่านมือถือ)',
+      code: `#define CLOUD_SERVER_URL "${cloudUrl}"`,
+      explain: 'URL ของเว็บ Render Web Service ที่จะรับภาพจากบอร์ดโดยตรง',
+    },
+    {
+      code: `#define CLOUD_PUSH_SECRET "${cloudSecret}"`,
+      explain: 'รหัสจับคู่ลับ (ต้องตรงกับ BRIDGE_SYNC_SECRET บน Render)',
+    },
+    {
+      code: `#define CLOUD_STATION_NAME "${stationTitle}"`,
+      explain: 'ชื่อจุดติดตั้งกล้องที่จะแสดงบนหน้าเว็บ',
+    },
+    {
+      code: '#define CLOUD_PUSH_INTERVAL_MS 750',
+      explain: 'ส่งภาพขึ้นเว็บทุก 0.75 วินาที (~1.3 ภาพ/วิ เพียงพอต่อ AI นับรถและประหยัดเน็ต)',
+    },
+    {
+      code: '#include "app_httpd_remote.h"',
+      explain: 'นำเข้าไฟล์เซิร์ฟเวอร์ที่เราสร้างคู่กัน (รองรับทั้งส่งตรงขึ้นเว็บ + สตรีมในวงแลน)',
+    },
+    {
+      section: '2. ตัวจัดการ Wi-Fi และตัวส่งภาพขึ้นเว็บอัตโนมัติ (ไม่ต้องใช้คอม)',
       code: 'WiFiMulti wifiMulti;',
       explain: 'ตัวช่วยเชื่อมต่อ Wi-Fi ประจำอัตโนมัติ (รองรับทั้ง Wi-Fi มีรหัสและ Open Wi-Fi ไม่มีรหัส)',
     },
     {
       code: 'WiFiManager wm;',
       explain: 'ตัวสำรอง: ถ้าไม่อยู่ใน Wi-Fi ประจำ จะเปิด Hotspot "OV5640-Setup" ให้มือถือเลือก Wi-Fi ใหม่ได้ทันที',
+    },
+    {
+      code: 'WiFiClientSecure cloudSecureClient;',
+      explain: 'ท่อ HTTPS แบบเชื่อมต่อค้างไว้ (Keep-Alive) เพื่อส่งภาพได้เร็วโดยไม่ต้องจับมือ TLS ใหม่ทุกรอบ',
+    },
+    {
+      code: 'WiFiClient cloudPlainClient;',
+      explain: 'ท่อ HTTP สำรองกรณีทดสอบกับเซิร์ฟเวอร์ http:// ภายใน',
+    },
+    {
+      code: 'unsigned long lastCloudPushAt = 0;',
+      explain: 'เก็บเวลาล่าสุดที่ส่งภาพขึ้นเว็บ',
     },
     {
       section: `3. กำหนดขา GPIO สำหรับ ${preset.name}`,
@@ -402,13 +447,221 @@ export function generateArduinoSketchLines(config: ExportConfig): AnnotatedLine[
       explain: 'พิมพ์เลข IP ปัจจุบัน (แต่ตัว Bridge จะสแกนหาให้เองอัตโนมัติ ไม่ต้องคอยจดเลข)',
     },
     {
+      code: '  cloudSecureClient.setInsecure();',
+      explain: 'ตั้งค่าเชื่อมต่อ HTTPS กับ Render โดยไม่ต้องฝัง Root CA (กันใบรับรองหมดอายุ)',
+    },
+    {
       code: '}',
       explain: 'จบฟังก์ชัน setup()',
     },
     {
-      section: '6. กดปุ่ม BOOT ค้าง 3 วินาทีเพื่อล้างค่า Wi-Fi เวลาย้ายสถานที่',
+      section: '6. ฟังก์ชันส่งภาพขึ้นเว็บตรง + รับคำสั่งปรับกล้องกลับ + รีเซ็ต Wi-Fi ด้วยปุ่ม BOOT',
+      code: 'void applyCloudCommands(const String &body) {',
+      explain: 'อ่านคำสั่งปรับค่ากล้อง (เช่น ความสว่าง/ขนาดภาพ/กลับด้าน) ที่เว็บส่งกลับมาพร้อมคำตอบ',
+    },
+    {
+      code: '  int pos = 0;',
+      explain: 'ตำแหน่งค้นหาในข้อความ JSON',
+    },
+    {
+      code: '  while (true) {',
+      explain: 'วนอ่านทีละคำสั่ง',
+    },
+    {
+      code: '    int vKey = body.indexOf("\\"var\\":\\"", pos);',
+      explain: 'หาชื่อพารามิเตอร์ที่แอดมินปรับ',
+    },
+    {
+      code: '    if (vKey < 0) break;',
+      explain: 'ไม่มีคำสั่งค้างแล้วให้ออก',
+    },
+    {
+      code: '    int vStart = vKey + 7;',
+      explain: 'ตำแหน่งเริ่มชื่อคำสั่ง',
+    },
+    {
+      code: '    int vEnd = body.indexOf("\\"", vStart);',
+      explain: 'ตำแหน่งจบชื่อคำสั่ง',
+    },
+    {
+      code: '    if (vEnd < 0) break;',
+      explain: 'ตรวจความครบถ้วน',
+    },
+    {
+      code: '    String varName = body.substring(vStart, vEnd);',
+      explain: 'ดึงชื่อตัวแปรกล้องออกมา',
+    },
+    {
+      code: '    int valKey = body.indexOf("\\"val\\":", vEnd);',
+      explain: 'หาค่าตัวเลขที่ต้องปรับ',
+    },
+    {
+      code: '    if (valKey < 0) break;',
+      explain: 'ถ้าไม่เจอให้หยุด',
+    },
+    {
+      code: '    int val = body.substring(valKey + 6).toInt();',
+      explain: 'แปลงค่าตัวเลข',
+    },
+    {
+      code: '    apply_sensor_var(varName.c_str(), val);',
+      explain: 'สั่งปรับค่าบนชิปกล้อง OV5640 ทันที!',
+    },
+    {
+      code: '    pos = valKey + 7;',
+      explain: 'เลื่อนไปดูคำสั่งถัดไป',
+    },
+    {
+      code: '  }',
+      explain: 'จบลูปอ่านคำสั่ง',
+    },
+    {
+      code: '}',
+      explain: 'จบ applyCloudCommands',
+    },
+    {
+      code: 'void pushFrameToCloud() {',
+      explain: 'ถ่าย 1 เฟรมแล้วส่ง HTTPS POST ตรงขึ้นเว็บ Render (ไม่ต้องเปิดคอม/CMD!)',
+    },
+    {
+      code: '  if (!ENABLE_CLOUD_PUSH || strlen(CLOUD_SERVER_URL) < 8 || strlen(CLOUD_PUSH_SECRET) < 8) return;',
+      explain: 'ทำงานเฉพาะเมื่อเปิดโหมดส่งตรงขึ้นเว็บและตั้งค่า URL + Secret ครบ',
+    },
+    {
+      code: '  if (local_stream_active) return;',
+      explain: 'ถ้ามีคนเปิดดูสตรีมสดผ่านคอม/Tunnel อยู่ ให้พักการส่งชั่วคราวเพื่อไม่ให้แย่งกล้อง',
+    },
+    {
+      code: '  if (WiFi.status() != WL_CONNECTED) {',
+      explain: 'ถ้าเน็ตหลุดชั่วคราว ให้ลองต่อใหม่ก่อนส่ง',
+    },
+    {
+      code: '    wifiMulti.run();',
+      explain: 'ให้ WiFiMulti ต่อเน็ตกลับให้อัตโนมัติ',
+    },
+    {
+      code: '    return;',
+      explain: 'รอรอบถัดไป',
+    },
+    {
+      code: '  }',
+      explain: 'Wi-Fi พร้อมแล้ว',
+    },
+    {
+      code: '  camera_fb_t *fb = esp_camera_fb_get();',
+      explain: 'ดึงภาพ JPEG 1 เฟรมล่าสุดจากกล้อง OV5640',
+    },
+    {
+      code: '  if (!fb) return;',
+      explain: 'ถ้าดึงภาพไม่สำเร็จให้ข้ามรอบนี้',
+    },
+    {
+      code: '  HTTPClient http;',
+      explain: 'สร้างตัวส่ง HTTP',
+    },
+    {
+      code: '  http.setReuse(true);',
+      explain: 'ใช้การเชื่อมต่อเดิมซ้ำ (Keep-Alive) ช่วยให้ส่งภาพเร็วขึ้นมาก',
+    },
+    {
+      code: '  http.setConnectTimeout(8000);',
+      explain: 'รอเชื่อมต่อไม่เกิน 8 วินาที',
+    },
+    {
+      code: '  http.setTimeout(10000);',
+      explain: 'รอตอบกลับไม่เกิน 10 วินาที (เผื่อช่วงเว็บ Render กำลังตื่น)',
+    },
+    {
+      code: '  String targetUrl = String(CLOUD_SERVER_URL) + "/api/cam/frame";',
+      explain: 'ปลายทางรับภาพบนเซิร์ฟเวอร์ Render',
+    },
+    {
+      code: '  bool began = targetUrl.startsWith("https://")',
+      explain: 'เลือกระหว่าง HTTPS กับ HTTP อัตโนมัติ',
+    },
+    {
+      code: '    ? http.begin(cloudSecureClient, targetUrl)',
+      explain: 'เชื่อมต่อแบบ HTTPS',
+    },
+    {
+      code: '    : http.begin(cloudPlainClient, targetUrl);',
+      explain: 'เชื่อมต่อแบบ HTTP',
+    },
+    {
+      code: '  if (began) {',
+      explain: 'เมื่อเชื่อมต่อปลายทางสำเร็จ',
+    },
+    {
+      code: '    http.addHeader("Content-Type", "image/jpeg");',
+      explain: 'ระบุชนิดไฟล์เป็นภาพ JPEG',
+    },
+    {
+      code: '    http.addHeader("x-bridge-secret", CLOUD_PUSH_SECRET);',
+      explain: 'ส่งรหัสจับคู่ลับให้เซิร์ฟเวอร์ยืนยันสิทธิ์',
+    },
+    {
+      code: '    http.addHeader("x-camera-ip", WiFi.localIP().toString());',
+      explain: 'แจ้ง IP ภายในของบอร์ดเผื่อไว้ตรวจสอบ',
+    },
+    {
+      code: '    http.addHeader("x-station-name", CLOUD_STATION_NAME);',
+      explain: 'แจ้งชื่อจุดติดตั้งกล้อง',
+    },
+    {
+      code: '    int code = http.POST(fb->buf, fb->len);',
+      explain: 'ส่งข้อมูลภาพ JPEG ขึ้นเว็บ Render ทันที',
+    },
+    {
+      code: '    esp_camera_fb_return(fb);',
+      explain: 'คืนพื้นที่ PSRAM ให้กล้องทันทีหลังส่งเสร็จ (สำคัญมาก!)',
+    },
+    {
+      code: '    fb = NULL;',
+      explain: 'เคลียร์ตัวชี้เพื่อไม่ให้คืนซ้ำ',
+    },
+    {
+      code: '    if (code == 200) {',
+      explain: 'ถ้าเซิร์ฟเวอร์รับภาพสำเร็จ',
+    },
+    {
+      code: '      String resp = http.getString();',
+      explain: 'อ่านคำตอบเพื่อเช็กว่าแอดมินกดปรับค่ากล้องอะไรไว้หรือไม่',
+    },
+    {
+      code: '      if (resp.indexOf("\\"var\\":") >= 0) applyCloudCommands(resp);',
+      explain: 'นำคำสั่งปรับกล้องมาใช้งานทันที',
+    },
+    {
+      code: '    } else {',
+      explain: 'กรณีส่งไม่สำเร็จ (เช่น เว็บเพิ่งตื่นหรือเน็ตสะดุด)',
+    },
+    {
+      code: '      Serial.printf("[CloudPush] HTTP %d\\n", code);',
+      explain: 'พิมพ์สถานะแจ้งใน Serial Monitor',
+    },
+    {
+      code: '    }',
+      explain: 'จบเช็กผลลัพธ์',
+    },
+    {
+      code: '    http.end();',
+      explain: 'จบการส่งรอบนี้',
+    },
+    {
+      code: '  }',
+      explain: 'จบเงื่อนไข began',
+    },
+    {
+      code: '  if (fb) esp_camera_fb_return(fb);',
+      explain: 'คืนบัฟเฟอร์ภาพหากเชื่อมต่อไม่สำเร็จ',
+    },
+    {
+      code: '}',
+      explain: 'จบฟังก์ชัน pushFrameToCloud',
+    },
+    {
       code: 'void loop() {',
-      explain: 'ลูปตรวจสอบปุ่มรีเซ็ต Wi-Fi ระหว่างทำงาน',
+      explain: 'ลูปหลัก: เช็กปุ่ม BOOT และส่งภาพขึ้นเว็บทุก 0.75 วินาที',
     },
     {
       code: '  if (digitalRead(WIFI_RESET_PIN) == LOW) {',
@@ -420,7 +673,7 @@ export function generateArduinoSketchLines(config: ExportConfig): AnnotatedLine[
     },
     {
       code: '    while (digitalRead(WIFI_RESET_PIN) == LOW) {',
-      explain: 'รอดูว่ากดค้างต่อเนื่องถึง 3 วินาทีหรือไม่',
+      explain: 'วนเช็กจนกว่าจะครบ 3 วินาที',
     },
     {
       code: '      if (millis() - t0 > 3000) {',
@@ -428,15 +681,15 @@ export function generateArduinoSketchLines(config: ExportConfig): AnnotatedLine[
     },
     {
       code: '        Serial.println("Resetting WiFi settings... Connect to OV5640-Setup on your phone.");',
-      explain: 'แจ้งเตือนว่ากำลังล้างค่า Wi-Fi เดิม',
+      explain: 'แจ้งเตือนใน Serial Monitor',
     },
     {
       code: '        wm.resetSettings();',
-      explain: 'ล้างชื่อ Wi-Fi เดิมออกเพื่อให้เปิด Hotspot OV5640-Setup ให้มือถือเลือก Wi-Fi ใหม่ได้ทันที',
+      explain: 'ล้างรหัส Wi-Fi ที่เคยจำไว้ทั้งหมด',
     },
     {
       code: '        delay(1000); ESP.restart();',
-      explain: 'รีบูตบอร์ดเข้าสู่โหมดเลือก Wi-Fi ใหม่ทันที',
+      explain: 'รีสตาร์ทบอร์ดเพื่อเปิด OV5640-Setup ให้มือถือเลือก Wi-Fi ใหม่',
     },
     {
       code: '      }',
@@ -455,8 +708,24 @@ export function generateArduinoSketchLines(config: ExportConfig): AnnotatedLine[
       explain: 'จบการเช็กปุ่ม BOOT',
     },
     {
-      code: '  delay(200);',
-      explain: 'พักรอบลูปเพื่อลดภาระ CPU',
+      code: '  if (millis() - lastCloudPushAt >= CLOUD_PUSH_INTERVAL_MS) {',
+      explain: 'เมื่อครบกำหนดส่งภาพรอบใหม่',
+    },
+    {
+      code: '    lastCloudPushAt = millis();',
+      explain: 'บันทึกเวลาส่ง',
+    },
+    {
+      code: '    pushFrameToCloud();',
+      explain: 'ส่งภาพขึ้นเว็บ Render โดยตรง!',
+    },
+    {
+      code: '  }',
+      explain: 'จบเช็กเวลาส่งภาพ',
+    },
+    {
+      code: '  delay(25);',
+      explain: 'พักรอบลูปสั้นๆ ให้กดปุ่ม BOOT ตอบสนองไว',
     },
     {
       code: '}',
@@ -508,6 +777,10 @@ export function generateHttpdHeaderLines(config: ExportConfig): AnnotatedLine[] 
     {
       code: 'httpd_handle_t camera_httpd = NULL;',
       explain: 'ตัวแปรจัดการเซิร์ฟเวอร์พอร์ต 80 สำหรับรับคำสั่งควบคุมและถ่ายภาพนิ่ง',
+    },
+    {
+      code: 'volatile bool local_stream_active = false;',
+      explain: 'บอกสถานะว่ากำลังมีคนดูสตรีมผ่านพอร์ต 81 โดยตรงหรือไม่ (ช่วยสลับโหมดอัตโนมัติ)',
     },
     {
       section: 'ฟังก์ชันเพิ่ม CORS Headers (แก้ปัญหาเว็บ Cloud ถูกบล็อก)',
@@ -683,6 +956,10 @@ export function generateHttpdHeaderLines(config: ExportConfig): AnnotatedLine[] 
       explain: 'ถ้าตั้งค่าไม่สำเร็จให้ออกทันที',
     },
     {
+      code: '  local_stream_active = true;',
+      explain: 'แจ้งว่ามีผู้ชมสตรีมสดผ่านพอร์ต 81 อยู่',
+    },
+    {
       code: '  while (true) {',
       explain: 'วนลูปส่งภาพทีละเฟรมไปเรื่อยๆ จนกว่าผู้ชมจะปิดหน้าเว็บ',
     },
@@ -727,6 +1004,10 @@ export function generateHttpdHeaderLines(config: ExportConfig): AnnotatedLine[] 
       explain: 'จบลูปสตรีม',
     },
     {
+      code: '  local_stream_active = false;',
+      explain: 'คืนสิทธิ์ให้บอร์ดส่งภาพขึ้นเว็บตรงต่อได้ทันทีเมื่อสตรีมปิด',
+    },
+    {
       code: '  return res;',
       explain: 'คืนสถานะสุดท้าย',
     },
@@ -736,40 +1017,20 @@ export function generateHttpdHeaderLines(config: ExportConfig): AnnotatedLine[] 
     },
     {
       section: 'Handler ปรับค่ากล้อง (/control), อ่านสถานะ (/status), และปรับ XCLK (/xclk)',
-      code: 'static esp_err_t cmd_handler(httpd_req_t *req) {',
-      explain: 'รับคำสั่งปรับความละเอียด แสง สี Mirror Flip จากหน้าเว็บ (/control?var=...&val=...)',
+      code: 'static int apply_sensor_var(const char *variable, int val) {',
+      explain: 'ฟังก์ชันกลางสำหรับปรับพารามิเตอร์กล้อง OV5640 (ใช้ร่วมกันทั้งเว็บในบ้านและคำสั่งจาก Cloud)',
     },
     {
-      code: '  if (!is_authorized(req)) return ESP_OK;',
-      explain: 'ตรวจ Token ก่อนอนุญาตให้ปรับค่ากล้อง',
+      code: '  sensor_t *s = esp_camera_sensor_get();',
+      explain: 'เรียกตัวควบคุมเซนเซอร์กล้อง',
     },
     {
-      code: '  char buf[192]; char variable[32]; char value[32];',
-      explain: 'จองพื้นที่อ่านชื่อตัวแปร (var) และค่าที่ส่งมา (val)',
+      code: '  if (!s) return -1;',
+      explain: 'ถ้าไม่พบเซนเซอร์ให้คืนค่า Error',
     },
     {
-      code: '  if (httpd_req_get_url_query_str(req, buf, sizeof(buf)) != ESP_OK ||',
-      explain: 'อ่าน Query String จาก URL',
-    },
-    {
-      code: '      httpd_query_key_value(buf, "var", variable, sizeof(variable)) != ESP_OK ||',
-      explain: 'ดึงชื่อพารามิเตอร์ เช่น framesize, quality, brightness',
-    },
-    {
-      code: '      httpd_query_key_value(buf, "val", value, sizeof(value)) != ESP_OK) {',
-      explain: 'ดึงค่าตัวเลขที่ผู้ใช้ปรับมา',
-    },
-    {
-      code: '    httpd_resp_send_404(req); return ESP_FAIL;',
-      explain: 'ถ้าข้อมูลไม่ครบ ให้ตอบ 404',
-    },
-    {
-      code: '  }',
-      explain: 'จบการตรวจ Query String',
-    },
-    {
-      code: '  int val = atoi(value); sensor_t *s = esp_camera_sensor_get(); int res = 0;',
-      explain: 'แปลงค่าข้อความเป็นตัวเลข แล้วเรียกตัวควบคุมเซนเซอร์กล้อง',
+      code: '  int res = 0;',
+      explain: 'ตัวแปรเก็บผลลัพธ์',
     },
     {
       code: '  if (!strcmp(variable, "framesize")) res = s->set_framesize(s, (framesize_t)val);',
@@ -868,8 +1129,60 @@ export function generateHttpdHeaderLines(config: ExportConfig): AnnotatedLine[] 
       explain: 'เปิด/ปิด White Pixel Correction',
     },
     {
+      code: '  else if (!strcmp(variable, "xclk")) res = s->set_xclk(s, LEDC_TIMER_0, val);',
+      explain: 'ปรับความถี่สัญญาณนาฬิกา XCLK (MHz)',
+    },
+    {
       code: '  else res = -1;',
       explain: 'ถ้าไม่รู้จักชื่อคำสั่งให้คืนค่า Error',
+    },
+    {
+      code: '  return res;',
+      explain: 'ส่งสถานะผลลัพธ์กลับ',
+    },
+    {
+      code: '}',
+      explain: 'จบฟังก์ชัน apply_sensor_var',
+    },
+    {
+      code: 'static esp_err_t cmd_handler(httpd_req_t *req) {',
+      explain: 'รับคำสั่งปรับความละเอียด แสง สี Mirror Flip จากหน้าเว็บ (/control?var=...&val=...)',
+    },
+    {
+      code: '  if (!is_authorized(req)) return ESP_OK;',
+      explain: 'ตรวจ Token ก่อนอนุญาตให้ปรับค่ากล้อง',
+    },
+    {
+      code: '  char buf[192]; char variable[32]; char value[32];',
+      explain: 'จองพื้นที่อ่านชื่อตัวแปร (var) และค่าที่ส่งมา (val)',
+    },
+    {
+      code: '  if (httpd_req_get_url_query_str(req, buf, sizeof(buf)) != ESP_OK ||',
+      explain: 'อ่าน Query String จาก URL',
+    },
+    {
+      code: '      httpd_query_key_value(buf, "var", variable, sizeof(variable)) != ESP_OK ||',
+      explain: 'ดึงชื่อพารามิเตอร์ เช่น framesize, quality, brightness',
+    },
+    {
+      code: '      httpd_query_key_value(buf, "val", value, sizeof(value)) != ESP_OK) {',
+      explain: 'ดึงค่าตัวเลขที่ผู้ใช้ปรับมา',
+    },
+    {
+      code: '    httpd_resp_send_404(req); return ESP_FAIL;',
+      explain: 'ถ้าข้อมูลไม่ครบ ให้ตอบ 404',
+    },
+    {
+      code: '  }',
+      explain: 'จบการตรวจ Query String',
+    },
+    {
+      code: '  int val = atoi(value);',
+      explain: 'แปลงค่าข้อความเป็นตัวเลข',
+    },
+    {
+      code: '  int res = apply_sensor_var(variable, val);',
+      explain: 'เรียกฟังก์ชันกลางปรับค่าบนชิปกล้อง OV5640',
     },
     {
       code: '  if (res < 0) return httpd_resp_send_500(req);',
