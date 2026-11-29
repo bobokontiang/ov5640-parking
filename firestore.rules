@@ -1,0 +1,170 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'bobokontiang@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Schema Validation Helpers (No existing() or diff() inside create-shared validators)
+    function isValidParkingStation(data) {
+      return data.keys().hasAll([
+        'stationName',
+        'streamBaseUrl',
+        'streamUrlOverride',
+        'useUnifiedProxy',
+        'angleMode',
+        'parkingDensity',
+        'previewScene',
+        'usePreviewDemo',
+        'cameraStatus',
+        'slots',
+        'aiScanSummary',
+        'ownerUid',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'stationName',
+        'streamBaseUrl',
+        'streamUrlOverride',
+        'useUnifiedProxy',
+        'angleMode',
+        'parkingDensity',
+        'previewScene',
+        'usePreviewDemo',
+        'cameraStatus',
+        'slots',
+        'aiScanSummary',
+        'ownerUid',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.stationName is string && data.stationName.size() >= 1 && data.stationName.size() <= 120
+      && data.streamBaseUrl is string && data.streamBaseUrl.size() <= 500
+      && data.streamUrlOverride is string && data.streamUrlOverride.size() <= 500
+      && data.useUnifiedProxy is bool
+      && data.angleMode is string && data.angleMode.size() <= 20 && data.angleMode in ['auto', 'top-down', 'angled', 'eye-level']
+      && data.parkingDensity is string && data.parkingDensity.size() <= 24 && data.parkingDensity in ['normal', 'double-parking']
+      && data.previewScene is string && data.previewScene.size() <= 32 && data.previewScene in ['parking_angled', 'parking_eye_level', 'room']
+      && data.usePreviewDemo is bool
+      && data.cameraStatus is map && data.cameraStatus.keys().size() <= 30
+      && data.slots is list && data.slots.size() <= 60
+      && (data.slots.size() == 0 || (
+        data.slots[0] is map
+        && data.slots[0].keys().hasAll(['id', 'label', 'points'])
+        && data.slots[0].id is string && data.slots[0].id.size() <= 64
+        && data.slots[0].label is string && data.slots[0].label.size() <= 40
+        && data.slots[0].points is list && data.slots[0].points.size() == 4
+      ))
+      && data.aiScanSummary is string && data.aiScanSummary.size() <= 600
+      && isValidId(data.ownerUid)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'role', 'createdAt'])
+        && isValidId(data.uid)
+        && data.role is string && data.role.size() <= 16 && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    // Health check endpoint for startup getDocFromServer('test/connection')
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+    }
+
+    // Admin registry (Strictly isolated from non-admin reads & self-escalation)
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() && resource.data.uid == request.auth.uid;
+      allow create: if isBootstrappedAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && userId == request.auth.uid
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isBootstrappedAdmin() && isValidId(userId);
+    }
+
+    // Shared Parking Station Config (Public Read for Visitors on 'default', Verified Admin Write Only)
+    match /parkingStations/{stationId} {
+      allow get: if isValidId(stationId) && stationId == 'default';
+      allow list: if isAdmin() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(stationId)
+        && stationId == 'default'
+        && isValidParkingStation(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(stationId)
+        && stationId == 'default'
+        && isValidParkingStation(incoming())
+        && (
+          isAdmin() && (
+            incoming().ownerUid == existing().ownerUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'stationName',
+              'streamBaseUrl',
+              'streamUrlOverride',
+              'useUnifiedProxy',
+              'angleMode',
+              'parkingDensity',
+              'previewScene',
+              'usePreviewDemo',
+              'cameraStatus',
+              'slots',
+              'aiScanSummary',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(stationId)
+        && isAdmin()
+        && existing().ownerUid == request.auth.uid;
+    }
+  }
+}

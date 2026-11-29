@@ -1,0 +1,6 @@
+{
+  "name": "OV5640 Remote Studio",
+  "description": "Remote monitoring console, Cloudflare Tunnel bridge exporter, and step-by-step beginner guide for ESP32-S3 N16R8 + OV5640 cameras.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
