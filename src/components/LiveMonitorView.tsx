@@ -2,12 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
-  Box,
   Camera,
   CheckCircle2,
   CloudDownload,
   CloudUpload,
-  Columns2,
   Compass,
   Cpu,
   Download,
@@ -21,7 +19,6 @@ import {
   SquareDashedBottom,
   Trash2,
   Undo2,
-  Video,
   WifiOff,
 } from 'lucide-react';
 import { OV5640_RESOLUTIONS } from '../data/ov5640Config';
@@ -32,7 +29,6 @@ import {
   CameraAngleProfile,
   ConnectionProfile,
   ConnectionState,
-  MonitorViewMode,
   NormalizedPoint,
   OV5640Status,
   ParkingDensityMode,
@@ -47,7 +43,6 @@ import {
   VEHICLE_LABELS_TH,
 } from '../utils/parkingDetector';
 import { AutoScanModal } from './AutoScanModal';
-import { Parking3DMapView } from './Parking3DMapView';
 import { DrawToolMode, ParkingOverlayCanvas } from './ParkingOverlayCanvas';
 
 interface LiveMonitorViewProps {
@@ -67,8 +62,6 @@ interface LiveMonitorViewProps {
   onChangeAngleMode: (mode: CameraAngleMode) => void;
   parkingDensity: ParkingDensityMode;
   aiScanSummary: string;
-  viewMode: MonitorViewMode;
-  onChangeViewMode: (mode: MonitorViewMode) => void;
   cloudUpdatedAt?: string;
   hasCloudConfig: boolean;
   hasUnsavedCloudChanges: boolean;
@@ -124,8 +117,6 @@ export function LiveMonitorView({
   onChangeAngleMode,
   parkingDensity,
   aiScanSummary,
-  viewMode,
-  onChangeViewMode,
   cloudUpdatedAt,
   hasCloudConfig,
   hasUnsavedCloudChanges,
@@ -330,9 +321,6 @@ export function LiveMonitorView({
     );
   };
 
-  const show2D = viewMode === 'video' || viewMode === 'split';
-  const show3D = viewMode === '3d' || viewMode === 'split';
-
   return (
     <div className="flex-1 min-w-0 p-4 sm:p-6 space-y-4 overflow-y-auto lg:h-[calc(100vh-3.5rem)]">
       {/* Stage Top Toolbar */}
@@ -385,46 +373,8 @@ export function LiveMonitorView({
           </p>
         </div>
 
-        {/* View Mode Switcher + Screen Controls */}
+        {/* Screen Controls */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="flex items-center rounded-lg border border-slate-700 bg-[#0B0F17] p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => onChangeViewMode('split')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors cursor-pointer ${
-                viewMode === 'split'
-                  ? 'bg-sky-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Columns2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>2D + 3D</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeViewMode('video')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors cursor-pointer ${
-                viewMode === 'video'
-                  ? 'bg-sky-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Video className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>กล้องสด</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeViewMode('3d')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors cursor-pointer ${
-                viewMode === '3d'
-                  ? 'bg-sky-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Box className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>แผนผัง 3 มิติ</span>
-            </button>
-          </div>
 
           <button
             type="button"
@@ -764,18 +714,9 @@ export function LiveMonitorView({
           </div>
         )}
 
-      {/* Primary Viewport Grid: 2D Live Video + Three.js 3D Parking Map */}
-      <div
-        ref={viewportRef}
-        className={`grid gap-4 ${
-          viewMode === 'split'
-            ? 'grid-cols-1 xl:grid-cols-2'
-            : 'grid-cols-1'
-        }`}
-      >
-        {/* 2D Video + AI Overlay Stage */}
-        {show2D && (
-          <div className="relative w-full aspect-video min-h-[280px] max-h-[64vh] rounded-xl border border-slate-800 bg-[#06090F] overflow-hidden flex items-center justify-center">
+      {/* Primary Live Video + AI Overlay Stage */}
+      <div ref={viewportRef} className="w-full">
+        <div className="relative w-full aspect-video min-h-[280px] max-h-[72vh] rounded-xl border border-slate-800 bg-[#06090F] overflow-hidden flex items-center justify-center">
             {connectionState === 'preview' ? (
               <div className="relative w-full h-full flex items-center justify-center bg-[#06090F]">
                 <img
@@ -843,8 +784,8 @@ export function LiveMonitorView({
                   </h3>
                   <p className="text-xs leading-relaxed text-slate-400">
                     {isAdmin
-                      ? 'เปิดโปรแกรม start_tunnel.bat บนคอมเพื่อส่งลิงก์เข้าเว็บนี้ให้อัตโนมัติ หรือทดลอง AI สแกนพื้นที่และแผนผัง 3 มิติได้ทันที'
-                      : 'ผู้เยี่ยมชมไม่ต้องกรอก URL ใดๆ ทันทีที่เปิดกล้องและตัว Bridge ภาพสดพร้อมแผนผัง 3 มิติจะแสดงขึ้นเองอัตโนมัติ'}
+                      ? 'เปิดโปรแกรม start_tunnel.bat บนคอมเพื่อส่งลิงก์เข้าเว็บนี้ให้อัตโนมัติ หรือทดลอง AI สแกนพื้นที่จากภาพตัวอย่างได้ทันที'
+                      : 'ผู้เยี่ยมชมไม่ต้องกรอก URL ใดๆ ทันทีที่เปิดกล้องและตัว Bridge ภาพสดจากกล้องจะแสดงขึ้นเองอัตโนมัติ'}
                   </p>
                 </div>
                 {isAdmin && (
@@ -855,7 +796,7 @@ export function LiveMonitorView({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 transition-colors cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>ทดลอง AI &amp; 3D Map (ภาพตัวอย่าง)</span>
+                      <span>ทดลอง AI นับช่องจอด (ภาพตัวอย่าง)</span>
                     </button>
                     <button
                       type="button"
@@ -877,18 +818,6 @@ export function LiveMonitorView({
               </div>
             )}
           </div>
-        )}
-
-        {/* Interactive Three.js 3D Spatial Parking Map */}
-        {show3D && (
-          <div className="relative w-full aspect-video min-h-[280px] max-h-[64vh] rounded-xl border border-slate-800 bg-[#070B12] overflow-hidden">
-            <Parking3DMapView
-              slots={slots}
-              vehicles={vehicles}
-              angleProfile={effectiveAngleProfile}
-            />
-          </div>
-        )}
       </div>
 
       {/* Slot Status List Strip */}

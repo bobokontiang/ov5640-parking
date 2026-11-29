@@ -25,7 +25,6 @@ import {
   ConnectionProfile,
   ConnectionState,
   ExportConfig,
-  MonitorViewMode,
   OnlineStationConfig,
   OV5640Status,
   ParkingDensityMode,
@@ -81,7 +80,6 @@ function readStorage<T>(key: string, fallback: T): T {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('monitor');
-  const [viewMode, setViewMode] = useState<MonitorViewMode>('split');
 
   // Firebase Auth & RBAC state
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -1061,8 +1059,6 @@ export default function App() {
             }}
             parkingDensity={parkingDensity}
             aiScanSummary={aiScanSummary}
-            viewMode={viewMode}
-            onChangeViewMode={setViewMode}
             cloudUpdatedAt={cloudConfig?.updatedAt}
             hasCloudConfig={Boolean(cloudConfig)}
             hasUnsavedCloudChanges={hasUnsavedCloudChanges}

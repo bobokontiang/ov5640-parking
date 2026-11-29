@@ -2,8 +2,6 @@ export type ActiveTab = 'monitor' | 'guide' | 'export';
 
 export type UserRole = 'visitor' | 'admin';
 
-export type MonitorViewMode = 'split' | 'video' | '3d';
-
 export type ParkingDensityMode = 'normal' | 'double-parking';
 
 export type SlotZoneType = 'standard' | 'double';
