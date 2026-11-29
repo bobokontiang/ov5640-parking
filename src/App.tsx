@@ -103,6 +103,8 @@ export default function App() {
   // Live Bridge Auto-Sync Registry state
   const [bridgeStatus, setBridgeStatus] = useState<BridgeLiveStatus | null>(null);
   const lastAppliedBridgeUrlRef = useRef<string>('');
+  const bridgeStatusRef = useRef<BridgeLiveStatus | null>(null);
+  bridgeStatusRef.current = bridgeStatus;
 
   const [profile, setProfile] = useState<ConnectionProfile>(() =>
     readStorage<ConnectionProfile>(STORAGE_KEYS.profile, DEFAULT_PROFILE)
@@ -179,40 +181,109 @@ export default function App() {
 
   const debounceTimers = useRef<Record<string, number>>({});
 
-  const applyCloudConfigToView = useCallback((cfg: OnlineStationConfig) => {
-    setProfile((prev) => ({
-      ...prev,
-      baseUrl: cfg.streamBaseUrl,
-      streamUrlOverride: cfg.streamUrlOverride,
-      useUnifiedProxy: cfg.useUnifiedProxy,
-    }));
-    setStatus(cfg.cameraStatus);
-    setParkingSlots(cfg.slots);
-    setAngleMode(cfg.angleMode);
-    setParkingDensity(cfg.parkingDensity);
-    setPreviewScene(cfg.previewScene);
-    setAiScanSummary(cfg.aiScanSummary);
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const isStreamingRef = useRef(isStreaming);
+  isStreamingRef.current = isStreaming;
+  const parkingSlotsRef = useRef(parkingSlots);
+  parkingSlotsRef.current = parkingSlots;
 
-    if (
-      cfg.streamBaseUrl.trim() ||
-      (!cfg.useUnifiedProxy && cfg.streamUrlOverride.trim())
-    ) {
-      if (cfg.usePreviewDemo) {
+  const mergeCloudSlotsPreservingLiveState = useCallback(
+    (incoming: ParkingSlot[], current: ParkingSlot[]): ParkingSlot[] => {
+      const sameGeometry =
+        incoming.length === current.length &&
+        incoming.every((slot, idx) => {
+          const cur = current[idx];
+          if (!cur) return false;
+          if (slot.id !== cur.id || slot.zoneType !== cur.zoneType) return false;
+          if (slot.points.length !== cur.points.length) return false;
+          return slot.points.every(
+            (pt, pIdx) =>
+              Math.abs(pt.x - cur.points[pIdx].x) < 0.0005 &&
+              Math.abs(pt.y - cur.points[pIdx].y) < 0.0005
+          );
+        });
+
+      if (!sameGeometry) return incoming;
+      return incoming.map((slot, idx) => ({
+        ...slot,
+        occupied: current[idx].occupied,
+        stabilityFrames: current[idx].stabilityFrames,
+        matchedVehicle: current[idx].matchedVehicle,
+        matchedVehicleClass: current[idx].matchedVehicleClass,
+      }));
+    },
+    []
+  );
+
+  const applyCloudConfigToView = useCallback(
+    (cfg: OnlineStationConfig) => {
+      const prevProfile = profileRef.current;
+      const activeBridge = bridgeStatusRef.current;
+      const effectiveBaseUrl =
+        !cfg.usePreviewDemo &&
+        activeBridge?.online &&
+        activeBridge.tunnelUrl &&
+        cfg.useUnifiedProxy
+          ? activeBridge.tunnelUrl
+          : cfg.streamBaseUrl;
+
+      const sameStreamTarget =
+        !cfg.usePreviewDemo &&
+        isStreamingRef.current &&
+        prevProfile.baseUrl.trim() === effectiveBaseUrl.trim() &&
+        prevProfile.streamUrlOverride.trim() === cfg.streamUrlOverride.trim() &&
+        prevProfile.useUnifiedProxy === cfg.useUnifiedProxy;
+
+      setProfile((prev) => {
+        if (
+          prev.baseUrl === effectiveBaseUrl &&
+          prev.streamUrlOverride === cfg.streamUrlOverride &&
+          prev.useUnifiedProxy === cfg.useUnifiedProxy
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          baseUrl: effectiveBaseUrl,
+          streamUrlOverride: cfg.streamUrlOverride,
+          useUnifiedProxy: cfg.useUnifiedProxy,
+        };
+      });
+      setStatus(cfg.cameraStatus);
+      setParkingSlots((prevSlots) =>
+        mergeCloudSlotsPreservingLiveState(cfg.slots, prevSlots)
+      );
+      setAngleMode(cfg.angleMode);
+      setParkingDensity(cfg.parkingDensity);
+      setPreviewScene(cfg.previewScene);
+      setAiScanSummary(cfg.aiScanSummary);
+
+      if (
+        effectiveBaseUrl.trim() ||
+        (!cfg.useUnifiedProxy && cfg.streamUrlOverride.trim())
+      ) {
+        if (cfg.usePreviewDemo) {
+          setIsStreaming(false);
+          setConnectionState('preview');
+        } else {
+          // Only restart the MJPEG <img> connection if the target stream URL actually changed
+          if (!sameStreamTarget) {
+            setStreamNonce(Date.now());
+          }
+          setIsStreaming(true);
+          setConnectionState('live');
+        }
+      } else if (cfg.usePreviewDemo) {
         setIsStreaming(false);
         setConnectionState('preview');
       } else {
-        setStreamNonce(Date.now());
-        setIsStreaming(true);
-        setConnectionState('live');
+        setIsStreaming(false);
+        setConnectionState('idle');
       }
-    } else if (cfg.usePreviewDemo) {
-      setIsStreaming(false);
-      setConnectionState('preview');
-    } else {
-      setIsStreaming(false);
-      setConnectionState('idle');
-    }
-  }, []);
+    },
+    [mergeCloudSlotsPreservingLiveState]
+  );
 
   // Auth listener
   useEffect(() => {
@@ -303,8 +374,14 @@ export default function App() {
 
       if (nextStatus.online && nextStatus.tunnelUrl) {
         const isNewTunnel = nextStatus.tunnelUrl !== lastAppliedBridgeUrlRef.current;
-        if (!isAdminRef.current) {
-          // Visitors auto-connect immediately to the active Bridge camera feed with zero URL entry
+        const alreadyShowingSameStream =
+          isStreamingRef.current &&
+          profileRef.current.useUnifiedProxy &&
+          profileRef.current.baseUrl.trim() === nextStatus.tunnelUrl;
+
+        lastAppliedBridgeUrlRef.current = nextStatus.tunnelUrl;
+
+        if (!alreadyShowingSameStream || isNewTunnel) {
           setProfile((prev) =>
             prev.baseUrl === nextStatus.tunnelUrl && prev.useUnifiedProxy
               ? prev
@@ -314,21 +391,9 @@ export default function App() {
                   useUnifiedProxy: true,
                 }
           );
-          if (isNewTunnel) {
-            lastAppliedBridgeUrlRef.current = nextStatus.tunnelUrl;
+          if (!alreadyShowingSameStream) {
             setStreamNonce(Date.now());
           }
-          setIsStreaming(true);
-          setConnectionState('live');
-          setErrorDetail('');
-        } else if (isNewTunnel) {
-          lastAppliedBridgeUrlRef.current = nextStatus.tunnelUrl;
-          setProfile((prev) => ({
-            ...prev,
-            baseUrl: nextStatus.tunnelUrl,
-            useUnifiedProxy: true,
-          }));
-          setStreamNonce(Date.now());
           setIsStreaming(true);
           setConnectionState('live');
           setErrorDetail('');
@@ -457,15 +522,18 @@ export default function App() {
     setIsSavingCloud(true);
     setCloudNotice(null);
     try {
+      const syncedBaseUrl =
+        profile.baseUrl.trim() ||
+        (bridgeStatus?.online ? bridgeStatus.tunnelUrl.trim() : '');
       const usePreview =
         connectionState === 'preview' ||
-        (!profile.baseUrl.trim() &&
+        (!syncedBaseUrl &&
           (profile.useUnifiedProxy || !profile.streamUrlOverride.trim()));
 
       await saveOnlineStation(
         {
           stationName: exportConfig.cameraTitle || 'OV5640 Smart Parking',
-          streamBaseUrl: profile.baseUrl.trim(),
+          streamBaseUrl: syncedBaseUrl,
           streamUrlOverride: profile.streamUrlOverride.trim(),
           useUnifiedProxy: profile.useUnifiedProxy,
           angleMode,

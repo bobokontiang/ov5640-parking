@@ -1671,7 +1671,416 @@ export function generateBridgeScriptLines(config: ExportConfig): AnnotatedLine[]
       explain: 'จบฟังก์ชัน syncTunnelToWeb',
     },
     {
-      section: '5. เซิร์ฟเวอร์กลางรวมพอร์ต 80 + 81 สำหรับ Cloudflare Tunnel',
+      section: '5. ตัวกระจายสตรีมหลายจอพร้อมกัน (1 กล้อง -> ดูได้ไม่จำกัดจอ + กู้สตรีมอัตโนมัติ)',
+      code: 'const JPEG_SOI = Buffer.from([0xff, 0xd8]);',
+      explain: 'รหัสหัวไฟล์ภาพ JPEG มาตรฐาน (Start Of Image) ใช้ตัดแบ่งเฟรมภาพให้สมบูรณ์ทุกเฟรม',
+    },
+    {
+      code: 'const JPEG_EOI = Buffer.from([0xff, 0xd9]);',
+      explain: 'รหัสท้ายไฟล์ภาพ JPEG (End Of Image)',
+    },
+    {
+      code: 'const streamClients = new Set();',
+      explain: 'เก็บรายชื่อทุกหน้าจอ/มือถือที่กำลังเปิดดูกล้องสดพร้อมกัน (รองรับ 2–20 จอพร้อมกันไม่จอดำ)',
+    },
+    {
+      code: 'let upstreamReq = null;',
+      explain: 'ท่อเชื่อมต่อหลักเพียงท่อเดียวจาก Bridge ไปยังพอร์ต 81 ของบอร์ด ESP32-S3',
+    },
+    {
+      code: 'let upstreamBuffer = Buffer.alloc(0);',
+      explain: 'บัฟเฟอร์พักข้อมูลภาพที่ทยอยวิ่งเข้ามาจากกล้องก่อนประกอบเป็นเฟรม',
+    },
+    {
+      code: 'let latestJpegFrame = null;',
+      explain: 'เก็บภาพเฟรมล่าสุดไว้ใน RAM เพื่อให้จอที่ 2, 3 เปิดปุ๊บเห็นภาพทันทีในเสี้ยววินาที',
+    },
+    {
+      code: 'let latestJpegAt = 0;',
+      explain: 'เวลาล่าสุดที่ได้รับภาพจากกล้อง',
+    },
+    {
+      code: 'let upstreamLastFrameAt = 0;',
+      explain: 'ใช้ตรวจจับว่าสตรีมต้นทางค้างหรือหลุดหรือไม่เพื่อกู้คืนอัตโนมัติ',
+    },
+    {
+      code: 'let upstreamCloseTimer = null;',
+      explain: 'ตัวหน่วงปิดท่อกล้อง 8 วินาทีหลังผู้ชมคนสุดท้ายออก (กันจอกระพริบเวลากดรีเฟรช)',
+    },
+    {
+      code: 'let upstreamReconnectTimer = null;',
+      explain: 'ตัวจับเวลาต่อกล้องใหม่อัตโนมัติเมื่อสตรีมสะดุด',
+    },
+    {
+      code: 'function writeFrameToClient(clientRes, jpegBuf) {',
+      explain: 'ส่งภาพ 1 เฟรมให้ผู้ชม 1 ราย พร้อมตัวกันค้างสำหรับเครื่องที่เน็ตช้า',
+    },
+    {
+      code: '  if (!clientRes || clientRes.destroyed || clientRes.writableEnded) return false;',
+      explain: 'ข้ามถ้าหน้าต่างผู้ชมปิดไปแล้ว',
+    },
+    {
+      code: '  if (clientRes.writableLength > 512 * 1024) return true;',
+      explain: 'ถ้าผู้ชมรายนี้เน็ตช้าและยังรับเฟรมเก่าไม่หมด ให้ข้ามเฟรมกลางคันเฉพาะเครื่องนั้น ไม่ดึงจออื่นช้าตาม',
+    },
+    {
+      code: '  const header = Buffer.from(`\\r\\n--ov5640frame\\r\\nContent-Type: image/jpeg\\r\\nContent-Length: ${jpegBuf.length}\\r\\n\\r\\n`);',
+      explain: 'สร้างส่วนหัว MJPEG ของเฟรมภาพปัจจุบัน',
+    },
+    {
+      code: '  try {',
+      explain: 'ส่งข้อมูลภาพออกไปอย่างปลอดภัย',
+    },
+    {
+      code: '    clientRes.write(header);',
+      explain: 'ส่งส่วนหัวเฟรม',
+    },
+    {
+      code: '    clientRes.write(jpegBuf);',
+      explain: 'ส่งข้อมูลภาพ JPEG',
+    },
+    {
+      code: '    return true;',
+      explain: 'ส่งสำเร็จ',
+    },
+    {
+      code: '  } catch {',
+      explain: 'กรณีผู้ชมตัดการเชื่อมต่อกะทันหัน',
+    },
+    {
+      code: '    return false;',
+      explain: 'แจ้งให้ลบผู้ชมรายนี้ออกจากรายการ',
+    },
+    {
+      code: '  }',
+      explain: 'จบ writeFrameToClient',
+    },
+    {
+      code: '}',
+      explain: 'จบฟังก์ชัน',
+    },
+    {
+      code: 'function broadcastJpegFrame(jpegBuf) {',
+      explain: 'กระจายเฟรมภาพล่าสุดไปยังทุกหน้าจอที่เปิดดูอยู่พร้อมกัน',
+    },
+    {
+      code: '  latestJpegFrame = Buffer.from(jpegBuf);',
+      explain: 'จำภาพล่าสุดไว้ใน RAM',
+    },
+    {
+      code: '  latestJpegAt = Date.now();',
+      explain: 'บันทึกเวลาของภาพล่าสุด',
+    },
+    {
+      code: '  upstreamLastFrameAt = latestJpegAt;',
+      explain: 'อัปเดตสถานะว่าท่อหลักจาก ESP32 ยังส่งภาพต่อเนื่องปกติ',
+    },
+    {
+      code: '  for (const clientRes of streamClients) {',
+      explain: 'วนส่งภาพเดียวกันไปยังทุกหน้าจอ',
+    },
+    {
+      code: '    if (!writeFrameToClient(clientRes, latestJpegFrame)) {',
+      explain: 'ถ้าส่งไม่ได้ให้ลบจอนั้นออกจากรายการ',
+    },
+    {
+      code: '      streamClients.delete(clientRes);',
+      explain: 'ลบผู้ชมที่ปิดหน้าเว็บแล้ว',
+    },
+    {
+      code: '    }',
+      explain: 'จบการส่งรายจอ',
+    },
+    {
+      code: '  }',
+      explain: 'จบการกระจายภาพ',
+    },
+    {
+      code: '}',
+      explain: 'จบฟังก์ชัน broadcastJpegFrame',
+    },
+    {
+      code: 'function extractAndBroadcastFrames() {',
+      explain: 'แกะเฟรมภาพ JPEG ที่สมบูรณ์ทีละใบจากสตรีมของ ESP32-S3',
+    },
+    {
+      code: '  while (true) {',
+      explain: 'วนแกะจนกว่าจะหมดเฟรมที่รับมาครบแล้ว',
+    },
+    {
+      code: '    const soiIdx = upstreamBuffer.indexOf(JPEG_SOI);',
+      explain: 'หาจุดเริ่มต้นของภาพ JPEG (0xFF 0xD8)',
+    },
+    {
+      code: '    if (soiIdx === -1) {',
+      explain: 'ถ้ายังไม่เจอจุดเริ่มต้นภาพ',
+    },
+    {
+      code: '      if (upstreamBuffer.length > 2048) upstreamBuffer = upstreamBuffer.subarray(-256);',
+      explain: 'ตัดขยะส่วนเกินทิ้งเพื่อไม่ให้กิน RAM',
+    },
+    {
+      code: '      break;',
+      explain: 'รอรับข้อมูลชุดถัดไป',
+    },
+    {
+      code: '    }',
+      explain: 'จบกรณีไม่เจอ SOI',
+    },
+    {
+      code: '    const headerTxt = upstreamBuffer.toString("latin1", Math.max(0, soiIdx - 160), soiIdx);',
+      explain: 'อ่านส่วนหัวก่อนหน้าเพื่อดูค่า Content-Length ที่กล้องส่งมา',
+    },
+    {
+      code: '    const lenMatch = headerTxt.match(/Content-Length:\\s*(\\d+)/i);',
+      explain: 'ดึงขนาดไฟล์ภาพเป็นไบต์',
+    },
+    {
+      code: '    if (lenMatch) {',
+      explain: 'ถ้ารู้ขนาดภาพที่แน่นอน (แม่นยำ 100%)',
+    },
+    {
+      code: '      const expectedLen = Number(lenMatch[1]);',
+      explain: 'แปลงขนาดเป็นตัวเลข',
+    },
+    {
+      code: '      if (expectedLen > 500 && expectedLen < 2500000) {',
+      explain: 'ตรวจสอบว่าขนาดภาพสมเหตุสมผล',
+    },
+    {
+      code: '        if (upstreamBuffer.length < soiIdx + expectedLen) break;',
+      explain: 'ถ้าข้อมูลยังมาไม่ครบทั้งเฟรม ให้รอ chunk ถัดไปก่อน',
+    },
+    {
+      code: '        const frame = upstreamBuffer.subarray(soiIdx, soiIdx + expectedLen);',
+      explain: 'ตัดเฉพาะข้อมูลภาพทั้งเฟรมออกมา',
+    },
+    {
+      code: '        upstreamBuffer = upstreamBuffer.subarray(soiIdx + expectedLen);',
+      explain: 'เลื่อนบัฟเฟอร์ไปยังเฟรมถัดไป',
+    },
+    {
+      code: '        broadcastJpegFrame(frame);',
+      explain: 'กระจายภาพขึ้นทุกหน้าจอ!',
+    },
+    {
+      code: '        continue;',
+      explain: 'ตรวจดูว่ามีเฟรมถัดไปค้างอยู่ในบัฟเฟอร์อีกไหม',
+    },
+    {
+      code: '      }',
+      explain: 'จบเช็กขนาดภาพ',
+    },
+    {
+      code: '    }',
+      explain: 'จบกรณีมี Content-Length',
+    },
+    {
+      code: '    const eoiIdx = upstreamBuffer.indexOf(JPEG_EOI, soiIdx + 2);',
+      explain: 'กรณีสำรอง: หาจุดสิ้นสุดภาพ JPEG (0xFF 0xD9)',
+    },
+    {
+      code: '    if (eoiIdx === -1) break;',
+      explain: 'รอข้อมูลจนกว่าจะเจอท้ายภาพ',
+    },
+    {
+      code: '    const frame = upstreamBuffer.subarray(soiIdx, eoiIdx + 2);',
+      explain: 'ตัดเฟรมภาพตามหัวและท้าย JPEG',
+    },
+    {
+      code: '    upstreamBuffer = upstreamBuffer.subarray(eoiIdx + 2);',
+      explain: 'เลื่อนบัฟเฟอร์ไปยังส่วนที่เหลือ',
+    },
+    {
+      code: '    broadcastJpegFrame(frame);',
+      explain: 'กระจายภาพขึ้นทุกหน้าจอ!',
+    },
+    {
+      code: '  }',
+      explain: 'จบลูปแกะเฟรม',
+    },
+    {
+      code: '  if (upstreamBuffer.length > 3000000) upstreamBuffer = Buffer.alloc(0);',
+      explain: 'ป้องกันบัฟเฟอร์โตเกิน 3MB หากสัญญาณกล้องขาดช่วง',
+    },
+    {
+      code: '}',
+      explain: 'จบฟังก์ชัน extractAndBroadcastFrames',
+    },
+    {
+      code: 'function stopUpstreamStream() {',
+      explain: 'ปิดท่อเชื่อมต่อหลักกับกล้องอย่างสะอาด',
+    },
+    {
+      code: '  if (upstreamReq) {',
+      explain: 'ถ้ามีท่อเปิดอยู่',
+    },
+    {
+      code: '    try { upstreamReq.destroy(); } catch {}',
+      explain: 'ตัดการเชื่อมต่อเพื่อคืน socket ให้ ESP32',
+    },
+    {
+      code: '    upstreamReq = null;',
+      explain: 'ล้างสถานะท่อหลัก',
+    },
+    {
+      code: '  }',
+      explain: 'จบเงื่อนไข',
+    },
+    {
+      code: '  upstreamBuffer = Buffer.alloc(0);',
+      explain: 'ล้างบัฟเฟอร์ค้าง',
+    },
+    {
+      code: '}',
+      explain: 'จบ stopUpstreamStream',
+    },
+    {
+      code: 'function scheduleUpstreamReconnect(delayMs = 1500) {',
+      explain: 'สั่งต่อสตรีมกล้องใหม่อัตโนมัติโดยไม่ต้องปิดเปิด start_tunnel.bat ใหม่',
+    },
+    {
+      code: '  if (upstreamReconnectTimer || streamClients.size === 0) return;',
+      explain: 'ไม่ทำซ้ำถ้ากำลังรอต่อใหม่ หรือไม่มีคนดูแล้ว',
+    },
+    {
+      code: '  upstreamReconnectTimer = setTimeout(async () => {',
+      explain: 'หน่วงสั้นๆ ก่อนลองต่อใหม่',
+    },
+    {
+      code: '    upstreamReconnectTimer = null;',
+      explain: 'เคลียร์ตัวจับเวลา',
+    },
+    {
+      code: '    if (streamClients.size === 0) return;',
+      explain: 'ถ้าผู้ชมปิดหมดแล้วไม่ต้องต่อ',
+    },
+    {
+      code: '    await discoverCameraIp();',
+      explain: 'สแกนเช็ก IP กล้องล่าสุดก่อนต่อใหม่',
+    },
+    {
+      code: '    ensureUpstreamStream();',
+      explain: 'เปิดท่อสตรีมหลักใหม่ทันที',
+    },
+    {
+      code: '  }, delayMs);',
+      explain: 'กำหนดระยะหน่วง',
+    },
+    {
+      code: '}',
+      explain: 'จบ scheduleUpstreamReconnect',
+    },
+    {
+      code: 'function ensureUpstreamStream() {',
+      explain: 'เปิดท่อเชื่อมต่อ ESP32-S3 พอร์ต 81 เพียง 1 ท่อกลางสำหรับผู้ชมทุกเครื่อง',
+    },
+    {
+      code: '  if (upstreamCloseTimer) { clearTimeout(upstreamCloseTimer); upstreamCloseTimer = null; }',
+      explain: 'ยกเลิกการปิดท่อชั่วคราวเมื่อมีคนกลับมาดู',
+    },
+    {
+      code: '  if (upstreamReq) return;',
+      explain: 'ถ้ามีท่อสตรีมเปิดอยู่แล้ว ใช้ท่อเดิมร่วมกันทุกจอทันที!',
+    },
+    {
+      code: '  const streamPath = REQUIRED_TOKEN ? `/stream?token=${encodeURIComponent(REQUIRED_TOKEN)}` : "/stream";',
+      explain: 'แนบ Token ถ้าตั้งรหัสไว้',
+    },
+    {
+      code: '  upstreamLastFrameAt = Date.now();',
+      explain: 'รีเซ็ตเวลาจับค้าง',
+    },
+    {
+      code: '  upstreamBuffer = Buffer.alloc(0);',
+      explain: 'เริ่มบัฟเฟอร์ใหม่',
+    },
+    {
+      code: '  const req = http.request({ hostname: activeEspHost, port: 81, path: streamPath, method: "GET" }, (espRes) => {',
+      explain: 'เชื่อมต่อไปยัง /stream พอร์ต 81 ของกล้องเพียงครั้งเดียว',
+    },
+    {
+      code: '    if ((espRes.statusCode || 500) >= 400) {',
+      explain: 'ถ้ากล้องตอบ error',
+    },
+    {
+      code: '      espRes.resume();',
+      explain: 'ล้างข้อมูลค้าง',
+    },
+    {
+      code: '      if (upstreamReq === req) upstreamReq = null;',
+      explain: 'ปลดล็อกท่อหลัก',
+    },
+    {
+      code: '      scheduleUpstreamReconnect(2000);',
+      explain: 'ลองต่อใหม่อัตโนมัติใน 2 วินาที',
+    },
+    {
+      code: '      return;',
+      explain: 'จบการทำงานรอบนี้',
+    },
+    {
+      code: '    }',
+      explain: 'จบเช็ก status',
+    },
+    {
+      code: '    espRes.on("data", (chunk) => {',
+      explain: 'รับข้อมูลภาพต่อเนื่องจากกล้อง',
+    },
+    {
+      code: '      upstreamBuffer = Buffer.concat([upstreamBuffer, chunk]);',
+      explain: 'ต่อข้อมูลเข้าบัฟเฟอร์',
+    },
+    {
+      code: '      extractAndBroadcastFrames();',
+      explain: 'ตัดเป็นเฟรม JPEG แล้วกระจายให้ทุกหน้าจอทันที',
+    },
+    {
+      code: '    });',
+      explain: 'จบ data handler',
+    },
+    {
+      code: '    espRes.on("end", () => { if (upstreamReq === req) { upstreamReq = null; scheduleUpstreamReconnect(1500); } });',
+      explain: 'ถ้ากล้องตัดสาย ให้ต่อใหม่อัตโนมัติ',
+    },
+    {
+      code: '    espRes.on("close", () => { if (upstreamReq === req) { upstreamReq = null; scheduleUpstreamReconnect(1500); } });',
+      explain: 'ถ้าการเชื่อมต่อปิดตัว ให้ต่อใหม่อัตโนมัติ',
+    },
+    {
+      code: '  });',
+      explain: 'จบ http.request',
+    },
+    {
+      code: '  req.on("error", () => {',
+      explain: 'ถ้าติดต่อ IP กล้องไม่ได้ ให้หา IP ใหม่แล้วต่อกลับอัตโนมัติ',
+    },
+    {
+      code: '    if (upstreamReq === req) upstreamReq = null;',
+      explain: 'ล้างท่อที่พัง',
+    },
+    {
+      code: '    scheduleUpstreamReconnect(1500);',
+      explain: 'ค้นหาและต่อกล้องใหม่ทันที',
+    },
+    {
+      code: '  });',
+      explain: 'จบ error handler',
+    },
+    {
+      code: '  upstreamReq = req;',
+      explain: 'บันทึกอ้างอิงท่อหลัก',
+    },
+    {
+      code: '  req.end();',
+      explain: 'เริ่มดึงภาพสตรีมจากกล้อง',
+    },
+    {
+      code: '}',
+      explain: 'จบฟังก์ชัน ensureUpstreamStream',
+    },
+    {
+      section: '6. เซิร์ฟเวอร์กลางรวมพอร์ต 80 + 81 สำหรับ Cloudflare Tunnel',
       code: 'const server = http.createServer((clientReq, clientRes) => {',
       explain: 'ทุกคำขอจากหน้าเว็บของผู้ชมและแอดมินจะวิ่งผ่านฟังก์ชันนี้',
     },
@@ -1724,20 +2133,128 @@ export function generateBridgeScriptLines(config: ExportConfig): AnnotatedLine[]
       explain: 'จบเงื่อนไข Token',
     },
     {
-      code: "  const targetPort = reqUrl.pathname === '/stream' ? 81 : 80;",
-      explain: 'แยกท่อ: ภาพวิดีโอ /stream ส่งไปพอร์ต 81, ปุ่มควบคุม/ถ่ายรูป ส่งไปพอร์ต 80',
+      code: "  if (reqUrl.pathname === '/stream') {",
+      explain: 'ถ้าผู้ชมขอเปิดสตรีมสด ให้เข้าร่วมวงกระจายภาพร่วมกัน (กี่จอก็ไม่ชนกัน!)',
+    },
+    {
+      code: '    clientRes.writeHead(200, {',
+      explain: 'ตอบกลับหัวข้อ MJPEG Stream',
+    },
+    {
+      code: "      'Content-Type': 'multipart/x-mixed-replace; boundary=ov5640frame',",
+      explain: 'ระบุรูปแบบสตรีมวิดีโอต่อเนื่อง',
+    },
+    {
+      code: "      'Access-Control-Allow-Origin': '*',",
+      explain: 'ย้ำสิทธิ์ CORS ให้ AI อ่านภาพได้',
+    },
+    {
+      code: "      'Cache-Control': 'no-cache, no-store, must-revalidate',",
+      explain: 'ห้ามเบราว์เซอร์จำภาพเก่า',
+    },
+    {
+      code: "      'Connection': 'close',",
+      explain: 'ปิดการเชื่อมเมื่อผู้ชมปิดแท็บ',
+    },
+    {
+      code: '    });',
+      explain: 'ส่ง Header เรียบร้อย',
+    },
+    {
+      code: '    streamClients.add(clientRes);',
+      explain: 'เพิ่มผู้ชมคนนี้เข้ากลุ่มรับภาพสด',
+    },
+    {
+      code: '    ensureUpstreamStream();',
+      explain: 'เปิดท่อหลักไปกล้อง (หรือใช้ท่อที่เปิดอยู่แล้วร่วมกันทันที)',
+    },
+    {
+      code: '    if (latestJpegFrame && Date.now() - latestJpegAt < 5000) {',
+      explain: 'ถ้ามีภาพล่าสุดใน RAM ให้ส่งให้จอนี้ทันทีไม่ต้องรอ!',
+    },
+    {
+      code: '      writeFrameToClient(clientRes, latestJpegFrame);',
+      explain: 'ส่งเฟรมแรกให้ดูทันที',
+    },
+    {
+      code: '    }',
+      explain: 'จบส่งเฟรมแรก',
+    },
+    {
+      code: "    clientReq.on('close', () => {",
+      explain: 'เมื่อผู้ชมคนนี้ปิดหน้าจอหรือรีเฟรช',
+    },
+    {
+      code: '      streamClients.delete(clientRes);',
+      explain: 'ลบเฉพาะผู้ชมคนนี้ออก (คนอื่นดูต่อได้ปกติ!)',
+    },
+    {
+      code: '      if (streamClients.size === 0 && !upstreamCloseTimer) {',
+      explain: 'ถ้าไม่มีใครดูแล้ว รอ 8 วินาทีค่อยปิดท่อหลักเพื่อกันจอกระพริบเวลารีเฟรช',
+    },
+    {
+      code: '        upstreamCloseTimer = setTimeout(() => {',
+      explain: 'ตั้งเวลาปิดท่อกล้อง',
+    },
+    {
+      code: '          upstreamCloseTimer = null;',
+      explain: 'เคลียร์ตัวจับเวลา',
+    },
+    {
+      code: '          if (streamClients.size === 0) stopUpstreamStream();',
+      explain: 'ถ้ายังไม่มีคนดูค่อยปิดท่อหลัก',
+    },
+    {
+      code: '        }, 8000);',
+      explain: 'รอ 8 วินาที',
+    },
+    {
+      code: '      }',
+      explain: 'จบเงื่อนไขคนดูหมด',
+    },
+    {
+      code: '    });',
+      explain: 'จบ close listener',
+    },
+    {
+      code: '    return;',
+      explain: 'จบการจัดการ /stream',
+    },
+    {
+      code: '  }',
+      explain: 'จบเส้นทาง /stream',
+    },
+    {
+      code: "  if (reqUrl.pathname === '/capture' && latestJpegFrame && Date.now() - latestJpegAt < 1500) {",
+      explain: 'ถ้าสตรีมกำลังวิ่งอยู่และกด Snapshot (/capture) ให้ดึงภาพล่าสุดจาก RAM ทันทีไม่ไปรบกวนกล้อง!',
+    },
+    {
+      code: "    clientRes.writeHead(200, { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': '*' });",
+      explain: 'ส่งภาพนิ่ง JPEG จาก RAM',
+    },
+    {
+      code: '    clientRes.end(latestJpegFrame);',
+      explain: 'ส่งข้อมูลภาพเสร็จสมบูรณ์',
+    },
+    {
+      code: '    return;',
+      explain: 'จบ /capture แบบเร็ว',
+    },
+    {
+      code: '  }',
+      explain: 'จบ /capture จาก RAM',
     },
     {
       code: '  const proxyReq = http.request({',
-      explain: 'ส่งต่อคำขอไปยัง IP ล่าสุดของบอร์ด ESP32-S3',
+      explain: 'คำสั่งควบคุมอื่นๆ (/status, /control, /xclk) ส่งต่อไปยังพอร์ต 80 ของ ESP32-S3',
     },
     {
       code: '    hostname: activeEspHost,',
-      explain: 'ใช้ IP ที่ค้นพบอัตโนมัติ (อัปเดตให้เองเวลาย้าย Wi-Fi)',
+      explain: 'ใช้ IP กล้องล่าสุด',
     },
     {
-      code: '    port: targetPort,',
-      explain: 'เลือกพอร์ต 81 หรือ 80',
+      code: '    port: 80,',
+      explain: 'พอร์ต 80 สำหรับคำสั่งควบคุมกล้อง',
     },
     {
       code: '    path: reqUrl.pathname + reqUrl.search,',
@@ -1748,8 +2265,12 @@ export function generateBridgeScriptLines(config: ExportConfig): AnnotatedLine[]
       explain: 'ส่งต่อ HTTP Method เดิม',
     },
     {
+      code: '    timeout: 5000,',
+      explain: 'ตัดการรอถ้ากล้องไม่ตอบภายใน 5 วิ เพื่อไม่ให้เว็บค้าง',
+    },
+    {
       code: '  }, (espRes) => {',
-      explain: 'เมื่อกล้องส่งภาพหรือข้อมูลตอบกลับมา',
+      explain: 'เมื่อกล้องตอบกลับคำสั่งควบคุม',
     },
     {
       code: '    const headers = { ...espRes.headers };',
@@ -1757,7 +2278,7 @@ export function generateBridgeScriptLines(config: ExportConfig): AnnotatedLine[]
     },
     {
       code: "    headers['Access-Control-Allow-Origin'] = '*';",
-      explain: 'ย้ำ Header CORS เพื่อให้ AI ในเว็บวิเคราะห์ภาพได้',
+      explain: 'ย้ำ Header CORS',
     },
     {
       code: '    clientRes.writeHead(espRes.statusCode || 200, headers);',
@@ -1765,19 +2286,23 @@ export function generateBridgeScriptLines(config: ExportConfig): AnnotatedLine[]
     },
     {
       code: '    espRes.pipe(clientRes);',
-      explain: 'ส่งผ่านภาพสตรีมสดแบบเรียลไทม์ (Pipe) ดีเลย์ต่ำมาก',
+      explain: 'ส่งผลลัพธ์กลับ',
     },
     {
       code: '  });',
       explain: 'จบ proxyReq',
     },
     {
+      code: "  proxyReq.on('timeout', () => { proxyReq.destroy(); });",
+      explain: 'ยกเลิกคำสั่งที่รอนานเกิน 5 วิ',
+    },
+    {
       code: "  proxyReq.on('error', () => {",
-      explain: 'ถ้าติดต่อ IP เดิมไม่ได้ (เช่น บอร์ดเพิ่งเปลี่ยน IP) ให้สั่งสแกนหา IP ใหม่ทันที!',
+      explain: 'ถ้าติดต่อ IP เดิมไม่ได้ ให้สั่งสแกนหา IP ใหม่เบื้องหลัง',
     },
     {
       code: '    void discoverCameraIp();',
-      explain: 'สแกนหากล้องใหม่อัตโนมัติเบื้องหลัง',
+      explain: 'สแกนหา IP กล้องใหม่',
     },
     {
       code: '    if (!clientRes.headersSent) {',
@@ -1801,18 +2326,18 @@ export function generateBridgeScriptLines(config: ExportConfig): AnnotatedLine[]
     },
     {
       code: "  clientReq.on('close', () => proxyReq.destroy());",
-      explain: 'ตัดท่อเมื่อผู้ชมปิดหน้าเว็บ เพื่อไม่ให้กล้องค้าง',
+      explain: 'ตัดคำขอหากผู้ชมปิดหน้าเว็บ',
     },
     {
       code: '  proxyReq.end();',
-      explain: 'เริ่มส่งคำขอ',
+      explain: 'ส่งคำขอไปยังพอร์ต 80',
     },
     {
       code: '});',
       explain: 'จบการสร้างเซิร์ฟเวอร์',
     },
     {
-      section: '6. เปิด Bridge + สั่งรัน cloudflared อัตโนมัติ + ส่ง Heartbeat ทุก 30 วินาที',
+      section: '7. เปิด Bridge + สั่งรัน cloudflared อัตโนมัติ + เฝ้าระวังกู้สตรีมอัตโนมัติ',
       code: 'function startCloudflared() {',
       explain: 'เปิดอุโมงค์ Cloudflare ฟรีอัตโนมัติในหน้าต่างเดียวกัน',
     },
@@ -1927,6 +2452,34 @@ export function generateBridgeScriptLines(config: ExportConfig): AnnotatedLine[]
     {
       code: '  startCloudflared();',
       explain: 'เปิด Cloudflare Tunnel แล้วอัปเดตลิงก์ขึ้นเว็บหลักอัตโนมัติ',
+    },
+    {
+      code: '  setInterval(() => {',
+      explain: 'เฝ้าระวังทุก 2 วิ: ถ้าสตรีมต้นทางค้างเกิน 7 วิ ให้ตัดและต่อกล้องใหม่อัตโนมัติ (ไม่ต้องรี start_tunnel.bat!)',
+    },
+    {
+      code: '    if (streamClients.size > 0 && upstreamReq && Date.now() - upstreamLastFrameAt > 7000) {',
+      explain: 'ตรวจพบว่าไม่มีเฟรมภาพใหม่เกิน 7 วินาที',
+    },
+    {
+      code: '      console.log("[Stream] สตรีมค้างเกิน 7 วิ กำลังรีเชื่อมต่อกล้องใหม่อัตโนมัติ...");',
+      explain: 'แจ้งสถานะการกู้คืนสตรีมอัตโนมัติ',
+    },
+    {
+      code: '      stopUpstreamStream();',
+      explain: 'ตัดท่อที่ค้างออกทันที',
+    },
+    {
+      code: '      scheduleUpstreamReconnect(600);',
+      explain: 'สแกนและต่อกล้องใหม่ภายใน 0.6 วินาที',
+    },
+    {
+      code: '    }',
+      explain: 'จบตรวจสตรีมค้าง',
+    },
+    {
+      code: '  }, 2000);',
+      explain: 'ตรวจทุก 2 วินาที',
     },
     {
       code: '  setInterval(() => { void syncTunnelToWeb(); }, 30000);',

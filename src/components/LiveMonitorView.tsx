@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -145,6 +145,7 @@ export function LiveMonitorView({
 
   const [objectFit, setObjectFit] = useState<'contain' | 'cover'>('contain');
   const [streamLoadError, setStreamLoadError] = useState(false);
+  const [streamRetryTick, setStreamRetryTick] = useState(0);
 
   const [aiEnabled, setAiEnabled] = useState(true);
   const [drawMode, setDrawMode] = useState<DrawToolMode>('off');
@@ -152,6 +153,28 @@ export function LiveMonitorView({
   const [showFootprints, setShowFootprints] = useState(true);
   const [frameTick, setFrameTick] = useState(0);
   const [showAutoScanModal, setShowAutoScanModal] = useState(false);
+
+  useEffect(() => {
+    setStreamLoadError(false);
+    setStreamRetryTick(0);
+  }, [activeStreamUrl]);
+
+  useEffect(() => {
+    if (!streamLoadError || !isStreaming || !activeStreamUrl || connectionState === 'preview') {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setStreamRetryTick((t) => t + 1);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [streamLoadError, isStreaming, activeStreamUrl, connectionState]);
+
+  const effectiveLiveImgSrc = useMemo(() => {
+    if (!activeStreamUrl) return '';
+    if (streamRetryTick === 0) return activeStreamUrl;
+    const sep = activeStreamUrl.includes('?') ? '&' : '?';
+    return `${activeStreamUrl}${sep}r=${streamRetryTick}`;
+  }, [activeStreamUrl, streamRetryTick]);
 
   const currentResLabel =
     OV5640_RESOLUTIONS.find((r) => r.value === status.framesize)?.label ||
@@ -163,7 +186,7 @@ export function LiveMonitorView({
   const mixedContentRisk = isHttpsPage && isHttpTarget;
 
   const activeImageVisible =
-    connectionState === 'preview' || (isStreaming && Boolean(activeStreamUrl));
+    connectionState === 'preview' || (isStreaming && Boolean(effectiveLiveImgSrc));
 
   const {
     modelStatus,
@@ -177,7 +200,10 @@ export function LiveMonitorView({
     imgRef,
     slots,
     angleMode,
-    sourceVersion: `${connectionState}-${previewScene}-${activeStreamUrl}-${frameTick}`,
+    sourceVersion:
+      connectionState === 'preview'
+        ? `preview-${previewScene}-${frameTick}`
+        : `live-${effectiveLiveImgSrc}`,
     onSlotsEvaluated: (evaluated) => onChangeSlots(evaluated, false),
   });
 
@@ -776,17 +802,16 @@ export function LiveMonitorView({
                   onAddSlot={handleAddSlot}
                 />
               </div>
-            ) : isStreaming && activeStreamUrl ? (
+            ) : isStreaming && effectiveLiveImgSrc ? (
               <div className="relative w-full h-full flex items-center justify-center bg-[#06090F]">
                 <img
                   ref={imgRef}
-                  src={activeStreamUrl}
+                  src={effectiveLiveImgSrc}
                   alt="ESP32-S3 OV5640 Live MJPEG Stream"
                   crossOrigin="anonymous"
                   referrerPolicy="no-referrer"
                   onLoad={() => {
                     setStreamLoadError(false);
-                    setFrameTick((t) => t + 1);
                   }}
                   onError={() => setStreamLoadError(true)}
                   className={`w-full h-full select-none ${

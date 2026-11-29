@@ -105,6 +105,7 @@ export function useVehicleDetection({
 
     let stopped = false;
     let timerId: number | null = null;
+    let unavailableTicks = 0;
 
     if (!hiddenCanvasRef.current) {
       hiddenCanvasRef.current = document.createElement('canvas');
@@ -116,10 +117,10 @@ export function useVehicleDetection({
 
       if (
         img &&
-        img.complete &&
         img.naturalWidth > 0 &&
         img.naturalHeight > 0
       ) {
+        unavailableTicks = 0;
         const start = performance.now();
         try {
           // Downscale slightly for fast, responsive real-time inference
@@ -202,6 +203,11 @@ export function useVehicleDetection({
               'สตรีมจากกล้องยังไม่มี CORS Header ทำให้ AI อ่านพิกเซลไม่ได้ — ให้รันผ่าน tunnel_bridge.mjs หรืออัปโหลดไฟล์ app_httpd_remote.h จากหน้า Export'
             );
           }
+        }
+      } else {
+        unavailableTicks += 1;
+        if (unavailableTicks >= 10) {
+          setVehicles([]);
         }
       }
 
