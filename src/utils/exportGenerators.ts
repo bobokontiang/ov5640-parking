@@ -1135,8 +1135,8 @@ export function generateRenderYamlLines(): AnnotatedLine[] {
       explain: 'ใช้แพ็กเกจฟรี 100% ไม่ต้องเสียค่าบริการรายเดือน',
     },
     {
-      code: '    buildCommand: npm install && npm run build',
-      explain: 'คำสั่งติดตั้งไลบรารีและคอมไพล์หน้าเว็บ React + AI + 3D Map ก่อนเปิดใช้งาน',
+      code: '    buildCommand: npm install --include=dev --legacy-peer-deps && npm run build',
+      explain: 'คำสั่งติดตั้งไลบรารี (รวม devDependencies และแก้ peer conflict บน Render) แล้วคอมไพล์หน้าเว็บ',
     },
     {
       code: '    startCommand: npm start',
@@ -1160,11 +1160,11 @@ export function generateRenderYamlLines(): AnnotatedLine[] {
     },
     {
       code: '      - key: NODE_VERSION',
-      explain: 'บังคับใช้ Node.js เวอร์ชัน 22 ที่รันไฟล์ server.ts ได้โดยตรง',
+      explain: 'บังคับใช้ Node.js เวอร์ชัน 24 ที่รองรับ Firebase 13 และรัน server.ts ได้โดยตรง',
     },
     {
-      code: '        value: 22.14.0',
-      explain: 'เวอร์ชัน Node.js มาตรฐาน LTS',
+      code: '        value: 24.12.0',
+      explain: 'เวอร์ชัน Node.js ที่เข้ากันได้กับไลบรารีทั้งหมด',
     },
     {
       code: '      - key: GEMINI_API_KEY',

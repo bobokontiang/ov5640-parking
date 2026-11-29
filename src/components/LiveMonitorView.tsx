@@ -503,13 +503,13 @@ export function LiveMonitorView({
                 onClick={() => setShowAutoScanModal(true)}
                 title={
                   activeImageVisible
-                    ? 'ให้ AI สแกนพื้นที่จอดอัตโนมัติ 60 วินาที'
+                    ? 'ให้ AI สแกนพื้นที่จอดอัตโนมัติ (15 วินาที)'
                     : 'ต้องเปิดภาพกล้องหรือภาพตัวอย่างก่อนสแกน'
                 }
                 className="inline-flex items-center gap-1.5 rounded-md bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-40 transition-colors cursor-pointer"
               >
                 <ScanSearch className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>AI สแกนพื้นที่ (60 วิ)</span>
+                <span>AI สแกนพื้นที่ (15 วิ)</span>
               </button>
 
               <button

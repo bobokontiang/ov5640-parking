@@ -374,10 +374,10 @@ async function startServer() {
 
       const clusterSummaryText =
         clusters.length > 0
-          ? `ผลตรวจจับรถสะสมตลอด 60 วินาทีจาก TensorFlow.js (พิกัดศูนย์กลาง [cx, cy], ขนาด [w, h], จำนวนเฟรมที่พบ, ประเภทรถ):\n${JSON.stringify(clusters)}`
-          : 'ยังไม่มีรถเคลื่อนที่ชัดเจนในช่วง 60 วินาที ให้วิเคราะห์จากเส้นตีช่องจอดและพื้นที่พื้นถนนในภาพโดยตรง';
+          ? `ผลตรวจจับรถสะสมจาก TensorFlow.js (พิกัดศูนย์กลาง [cx, cy], ขนาด [w, h], จำนวนเฟรมที่พบ, ประเภทรถ):\n${JSON.stringify(clusters)}`
+          : 'ยังไม่มีรถเคลื่อนที่ชัดเจนในช่วงสแกน ให้วิเคราะห์จากเส้นตีช่องจอดและรถที่จอดอยู่ในภาพโดยตรง';
 
-      const promptText = `วิเคราะห์ภาพจากกล้อง CCTV/ESP32-S3 เหล่านี้ (ส่งมา ${parsedImages.length} ช่วงเวลาในรอบ 60 วินาที) ร่วมกับข้อมูลจาก TensorFlow.js เพื่อระบุตำแหน่งช่องจอดรถทั้งหมดในภาพ
+      const promptText = `วิเคราะห์ภาพจากกล้อง CCTV/ESP32-S3 เหล่านี้ (ส่งมา ${parsedImages.length} ช่วงเวลาในรอบ ~15 วินาที) ร่วมกับข้อมูลจาก TensorFlow.js เพื่อระบุตำแหน่งช่องจอดรถทั้งหมดในภาพ
 
 ข้อมูลประกอบ:
 - มุมกล้องเบื้องต้นที่วัดได้: ${angleProfile}
@@ -399,61 +399,99 @@ ${hintMaxSlots ? `- จำนวนช่องจอดเป้าหมาย
         },
       }));
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: {
-          parts: [...imageParts, { text: promptText }],
-        },
-        config: {
-          systemInstruction:
-            'You are an expert computer vision parking space geometry analyzer. Always output valid JSON matching the schema with normalized [0..1] 4-corner polygon coordinates aligned to the ground plane perspective.',
-          responseMimeType: 'application/json',
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.HIGH,
+      const schemaConfig = {
+        type: Type.OBJECT,
+        properties: {
+          detectedAngle: {
+            type: Type.STRING,
+            description: 'Must be one of: top-down, angled, eye-level',
           },
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              detectedAngle: {
-                type: Type.STRING,
-                description: 'Must be one of: top-down, angled, eye-level',
-              },
-              summaryTh: {
-                type: Type.STRING,
-                description: 'Plain Thai summary explaining detected bays and parking layout (under 350 chars)',
-              },
-              slots: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    label: { type: Type.STRING },
-                    zoneType: {
-                      type: Type.STRING,
-                      description: 'standard or double',
+          summaryTh: {
+            type: Type.STRING,
+            description: 'Plain Thai summary explaining detected bays and parking layout (under 350 chars)',
+          },
+          slots: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                label: { type: Type.STRING },
+                zoneType: {
+                  type: Type.STRING,
+                  description: 'standard or double',
+                },
+                points: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      x: { type: Type.NUMBER },
+                      y: { type: Type.NUMBER },
                     },
-                    points: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          x: { type: Type.NUMBER },
-                          y: { type: Type.NUMBER },
-                        },
-                        required: ['x', 'y'],
-                      },
-                    },
+                    required: ['x', 'y'],
                   },
-                  required: ['label', 'zoneType', 'points'],
                 },
               },
+              required: ['label', 'zoneType', 'points'],
             },
-            required: ['detectedAngle', 'summaryTh', 'slots'],
           },
         },
-      });
+        required: ['detectedAngle', 'summaryTh', 'slots'],
+      };
 
-      const rawText = response.text || '{}';
+      const attemptConfigs: { model: string; useThinkingMedium: boolean }[] = [
+        { model: 'gemini-4-hydrogen', useThinkingMedium: true },
+        { model: 'gemini-4-hydrogen', useThinkingMedium: true },
+        { model: 'gemini-3.1-flash-lite', useThinkingMedium: false },
+      ];
+
+      let responseText = '';
+      let lastError: unknown = null;
+
+      for (let i = 0; i < attemptConfigs.length; i++) {
+        const attempt = attemptConfigs[i];
+        try {
+          const response = await ai.models.generateContent({
+            model: attempt.model,
+            contents: {
+              parts: [...imageParts, { text: promptText }],
+            },
+            config: {
+              systemInstruction:
+                'You are an expert computer vision parking space geometry analyzer. Always output valid JSON matching the schema with normalized [0..1] 4-corner polygon coordinates aligned to the ground plane perspective.',
+              responseMimeType: 'application/json',
+              ...(attempt.useThinkingMedium
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
+                : {}),
+              responseSchema: schemaConfig,
+            },
+          });
+          responseText = response.text || '{}';
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+          const errStr = err instanceof Error ? err.message : String(err);
+          const isTransient =
+            errStr.includes('503') ||
+            errStr.includes('UNAVAILABLE') ||
+            errStr.includes('429') ||
+            errStr.includes('high demand') ||
+            errStr.includes('RESOURCE_EXHAUSTED');
+          if (!isTransient) {
+            throw err;
+          }
+          if (i < attemptConfigs.length - 1) {
+            await new Promise((resolve) => setTimeout(resolve, 1000 * (i + 1)));
+          }
+        }
+      }
+
+      if (lastError) {
+        throw lastError;
+      }
+
+      const rawText = responseText || '{}';
       const parsed = JSON.parse(rawText) as {
         detectedAngle?: unknown;
         summaryTh?: unknown;
@@ -517,8 +555,26 @@ ${hintMaxSlots ? `- จำนวนช่องจอดเป้าหมาย
         slots: sanitizedSlots,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการสแกนด้วย Gemini Vision';
-      res.status(500).json({ error: msg });
+      const rawMsg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการสแกนด้วย Gemini Vision';
+      if (rawMsg.includes('503') || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('high demand')) {
+        res.status(503).json({
+          error: 'เซิร์ฟเวอร์ Gemini มีผู้ใช้งานหนาแน่นชั่วคราว (503) ระบบลองเปลี่ยนโมเดลสำรองแล้วยังไม่ว่าง กรุณารอ 5–10 วินาทีแล้วกดลองใหม่อีกครั้ง',
+        });
+        return;
+      }
+      if (rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error: 'ใช้งาน Gemini API เกินโควตาชั่วคราว (429) กรุณารอสักครู่แล้วลองใหม่ หรือตรวจสอบโควตาใน Google AI Studio',
+        });
+        return;
+      }
+      if (rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('403')) {
+        res.status(403).json({
+          error: 'GEMINI_API_KEY ไม่ถูกต้องหรือไม่มีสิทธิ์ใช้งาน กรุณาตรวจสอบคีย์ใน Settings > Secrets หรือ Render Environment Variables',
+        });
+        return;
+      }
+      res.status(500).json({ error: rawMsg });
     }
   });
 

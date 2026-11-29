@@ -33,7 +33,7 @@ interface AutoScanModalProps {
 
 type ScanPhase = 'choose' | 'scanning' | 'analyzing' | 'done' | 'error';
 
-const SCAN_DURATION_SEC = 60;
+const SCAN_DURATION_SEC = 15;
 
 export function AutoScanModal({
   isOpen,
@@ -216,8 +216,8 @@ export function AutoScanModal({
       setSecondsLeft(Math.max(0, remaining));
       mergeVehiclesIntoClusters(vehiclesRef.current);
 
-      // Capture mid-scan & end-of-scan keyframes
-      if ((remaining === 30 || remaining === 3) && framesRef.current.length < 3) {
+      // Capture mid-scan & end-of-scan keyframes within 15s window
+      if ((remaining === 8 || remaining === 2) && framesRef.current.length < 3) {
         const snap = captureCurrentFrameDataUrl();
         if (snap) {
           framesRef.current = [...framesRef.current, snap];
@@ -248,7 +248,7 @@ export function AutoScanModal({
           <div className="flex items-center gap-2.5">
             <ScanSearch className="w-5 h-5 text-sky-400" aria-hidden="true" />
             <h2 className="font-display text-base font-semibold text-slate-100">
-              AI สแกนพื้นที่จอดรถอัตโนมัติ (60 วินาที)
+              AI สแกนพื้นที่จอดรถอัตโนมัติ (15 วินาที)
             </h2>
           </div>
           <button
@@ -266,7 +266,7 @@ export function AutoScanModal({
           {phase === 'choose' && (
             <>
               <p className="text-xs text-slate-300 leading-relaxed">
-                ระบบจะใช้เวลาสแกนภาพจากกล้อง 60 วินาที โดยผสานการจับรถเคลื่อนไหวของ{' '}
+                ระบบจะใช้เวลาสแกนภาพจากกล้องไม่เกิน 15 วินาที โดยผสานการจับรถของ{' '}
                 <span className="text-sky-400 font-medium">TensorFlow.js</span>{' '}
                 เข้ากับการวิเคราะห์มุมมองถนนด้วย{' '}
                 <span className="text-sky-400 font-medium">Gemini Vision</span>{' '}
@@ -356,7 +356,7 @@ export function AutoScanModal({
                   className="inline-flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 cursor-pointer"
                 >
                   <Sparkles className="w-4 h-4" aria-hidden="true" />
-                  <span>เริ่มสแกนพื้นที่ 60 วินาที</span>
+                  <span>เริ่มสแกนพื้นที่ (15 วินาที)</span>
                 </button>
               </div>
             </>
@@ -406,7 +406,7 @@ export function AutoScanModal({
                 </button>
                 <button
                   type="button"
-                  disabled={elapsed < 3}
+                  disabled={elapsed < 2}
                   onClick={() => void runServerVisionAnalysis()}
                   className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3.5 py-2 text-xs font-medium text-sky-300 hover:bg-sky-500/25 disabled:opacity-40 cursor-pointer"
                 >

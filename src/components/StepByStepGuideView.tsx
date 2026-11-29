@@ -106,7 +106,7 @@ const WIZARD_PHASES: WizardPhase[] = [
     stepNum: 3,
     shortTitle: '3. ลง Render Web Service',
     title: 'ขั้นตอนที่ 3: นำโปรเจกต์ขึ้น Render Web Service (ไม่ใช่ Static Site แล้ว)',
-    goal: 'เพราะตอนนี้เว็บเรามีทั้ง Gemini AI สแกนพื้นที่ 60 วินาที และ API รับลิงก์กล้องอัตโนมัติจากตัว Bridge จึงต้องเลือกแบบ Web Service บน Render.com (ฟรี 100%)',
+    goal: 'เพราะตอนนี้เว็บเรามีทั้ง Gemini AI สแกนพื้นที่ 15 วินาที และ API รับลิงก์กล้องอัตโนมัติจากตัว Bridge จึงต้องเลือกแบบ Web Service บน Render.com (ฟรี 100%)',
     items: [
       {
         id: 'w3-1',
@@ -123,7 +123,7 @@ const WIZARD_PHASES: WizardPhase[] = [
           '1. เข้า render.com -> กดปุ่ม "+ New" มุมขวาบน -> เลือก "Web Service" (เปลี่ยนจาก Static Site มาใช้ตัวนี้)',
           '2. เชื่อมต่อ Repository GitHub ของคุณแล้วตั้งค่าตามนี้:',
           '   • Runtime: Node (แพ็กเกจ Free $0/month)',
-          '   • Build Command: npm install && npm run build',
+          '   • Build Command: npm install --include=dev --legacy-peer-deps && npm run build',
           '   • Start Command: npm start',
           '3. เลื่อนลงที่หัวข้อ "Environment Variables" แล้วเพิ่ม 3 ค่านี้:',
           '   • NODE_ENV = production',
@@ -147,7 +147,7 @@ const WIZARD_PHASES: WizardPhase[] = [
         whereToClick: [
           '1. เปิดเว็บ Render ของคุณด้วยบัญชีแอดมิน (Sign in with Google)',
           '2. เมื่อตัว Bridge เปิดอยู่ ภาพกล้องปัจจุบันจะเด้งขึ้นมาเองอัตโนมัติ',
-          '3. กดปุ่ม "AI สแกนพื้นที่ (60 วิ)" หรือวาดกรอบช่องจอดบนภาพให้เรียบร้อย แล้วกดปุ่มสีเขียว "บันทึกขึ้นออนไลน์"',
+          '3. กดปุ่ม "AI สแกนพื้นที่ (15 วิ)" หรือวาดกรอบช่องจอดบนภาพให้เรียบร้อย แล้วกดปุ่มสีเขียว "บันทึกขึ้นออนไลน์"',
         ],
       },
       {
@@ -212,7 +212,7 @@ export function StepByStepGuideView({
             <span>ทำไมต้องเปลี่ยนเป็น Render Web Service?</span>
           </div>
           <p className="text-slate-300 leading-relaxed">
-            เวอร์ชันใหม่มีระบบ AI สแกนพื้นที่ 60 วิ (Gemini Vision) และ API รับลิงก์กล้องอัตโนมัติ จึงต้องรันเป็น{' '}
+            เวอร์ชันใหม่มีระบบ AI สแกนพื้นที่ 15 วิ (Gemini Vision) และ API รับลิงก์กล้องอัตโนมัติ จึงต้องรันเป็น{' '}
             <span className="text-white font-semibold">Web Service (ฟรี)</span> แทน Static Site เดิมครับ
           </p>
         </div>
