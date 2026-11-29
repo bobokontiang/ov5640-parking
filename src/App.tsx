@@ -58,6 +58,8 @@ const DEFAULT_EXPORT_CONFIG: ExportConfig = {
   bridgePort: 8080,
   wifiSsid: '',
   wifiPassword: '',
+  secondaryWifiSsid: '',
+  secondaryWifiPassword: '',
   webPin: '',
   webPinHash: '',
   apiToken: '',

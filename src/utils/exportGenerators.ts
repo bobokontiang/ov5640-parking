@@ -21,16 +21,24 @@ export function generateArduinoSketchLines(config: ExportConfig): AnnotatedLine[
   const preset = BOARD_PRESETS[config.boardPreset];
   const p = preset.pins;
   const token = escapeJsString(config.apiToken || '');
+  const homeSsid = escapeJsString((config.wifiSsid || '').trim());
+  const homePass = escapeJsString(config.wifiPassword || '');
+  const schoolSsid = escapeJsString((config.secondaryWifiSsid || '').trim());
+  const schoolPass = escapeJsString(config.secondaryWifiPassword || '');
 
   return [
     {
-      section: '1. นำเข้าไลบรารีที่จำเป็น (รองรับ WiFiManager + mDNS สำหรับย้าย Wi-Fi บ่อย)',
+      section: '1. นำเข้าไลบรารีที่จำเป็น (รองรับ WiFiMulti บ้าน+โรงเรียน + WiFiManager มือถือ + mDNS)',
       code: '#include "esp_camera.h"',
       explain: 'เรียกใช้ไลบรารีหลักสำหรับควบคุมเซนเซอร์กล้อง OV5640 บนบอร์ด ESP32-S3',
     },
     {
       code: '#include <WiFi.h>',
       explain: 'เรียกใช้ไลบรารี Wi-Fi พื้นฐานของ ESP32',
+    },
+    {
+      code: '#include <WiFiMulti.h>',
+      explain: 'จำ Wi-Fi ประจำได้หลายที่พร้อมกัน (เช่น Wi-Fi บ้าน + PSUWIT WIFI) สลับให้อัตโนมัติเมื่อย้ายสถานที่',
     },
     {
       code: '#include <WiFiManager.h>',
@@ -54,9 +62,13 @@ export function generateArduinoSketchLines(config: ExportConfig): AnnotatedLine[
       explain: 'นำเข้าไฟล์เซิร์ฟเวอร์ที่เราสร้างคู่กัน (รองรับ CORS + Token สำหรับ Cloudflare Tunnel)',
     },
     {
-      section: '2. ตัวจัดการ Wi-Fi อัตโนมัติ (ไม่ต้องฝังชื่อ Wi-Fi ตายตัวในโค้ด)',
+      section: '2. ตัวจัดการ Wi-Fi อัตโนมัติ (จำทั้ง Wi-Fi บ้าน + Open Wi-Fi โรงเรียน + เลือกผ่านมือถือ)',
+      code: 'WiFiMulti wifiMulti;',
+      explain: 'ตัวช่วยเชื่อมต่อ Wi-Fi ประจำอัตโนมัติ (รองรับทั้ง Wi-Fi มีรหัสและ Open Wi-Fi ไม่มีรหัส)',
+    },
+    {
       code: 'WiFiManager wm;',
-      explain: 'ตัวจัดการ Wi-Fi ที่จำเครือข่ายล่าสุดไว้ และเปิด Hotspot "OV5640-Setup" เองถ้าต่อ Wi-Fi เดิมไม่ได้',
+      explain: 'ตัวสำรอง: ถ้าไม่อยู่ใน Wi-Fi ประจำ จะเปิด Hotspot "OV5640-Setup" ให้มือถือเลือก Wi-Fi ใหม่ได้ทันที',
     },
     {
       section: `3. กำหนดขา GPIO สำหรับ ${preset.name}`,
@@ -273,21 +285,81 @@ export function generateArduinoSketchLines(config: ExportConfig): AnnotatedLine[
       explain: 'จบการปรับตั้งค่าเฉพาะ OV5640',
     },
     {
-      section: '5. เชื่อมต่อ Wi-Fi ด้วย WiFiManager + เปิด mDNS & เว็บเซิร์ฟเวอร์',
+      section: '5. เชื่อมต่อ Wi-Fi อัตโนมัติ (WiFiMulti -> WiFiManager) + เปิด mDNS & เว็บเซิร์ฟเวอร์',
       code: '  pinMode(WIFI_RESET_PIN, INPUT_PULLUP);',
       explain: 'ตั้งค่าปุ่ม BOOT บนบอร์ดให้พร้อมตรวจจับการกดค้างเพื่อรีเซ็ต Wi-Fi',
     },
     {
-      code: '  wm.setConnectTimeout(15);',
-      explain: 'พยายามต่อ Wi-Fi เดิมไม่เกิน 15 วินาที ถ้าไม่เจอ (เช่น ย้ายไปโรงเรียน) ให้เปิดโหมดตั้งค่าทันที',
+      code: '  WiFi.mode(WIFI_STA);',
+      explain: 'เปิดโหมด Station เพื่อสแกนหา Wi-Fi รอบตัว',
+    },
+    ...(homeSsid
+      ? [
+          {
+            code: `  wifiMulti.addAP("${homeSsid}", "${homePass}");`,
+            explain: 'เพิ่ม Wi-Fi ประจำจุดที่ 1 (เช่น Wi-Fi บ้าน) ให้เชื่อมต่อเองเมื่ออยู่บ้าน',
+          },
+        ]
+      : []),
+    ...(schoolSsid
+      ? [
+          {
+            code: schoolPass
+              ? `  wifiMulti.addAP("${schoolSsid}", "${schoolPass}");`
+              : `  wifiMulti.addAP("${schoolSsid}", NULL);`,
+            explain: schoolPass
+              ? 'เพิ่ม Wi-Fi ประจำจุดที่ 2 (มีรหัสผ่าน)'
+              : 'เพิ่ม Wi-Fi ประจำจุดที่ 2 แบบ Open ไม่มีรหัสผ่าน (เช่น PSUWIT WIFI)',
+          },
+        ]
+      : []),
+    {
+      code: '  bool connected = false;',
+      explain: 'ตัวแปรเช็กสถานะว่าต่อ Wi-Fi สำเร็จหรือยัง',
+    },
+    ...(homeSsid || schoolSsid
+      ? [
+          {
+            code: '  unsigned long wifiWaitStart = millis();',
+            explain: 'ลองต่อ Wi-Fi ประจำที่บันทึกไว้ด้านบนไม่เกิน 10 วินาที',
+          },
+          {
+            code: '  while (millis() - wifiWaitStart < 10000) {',
+            explain: 'วนเช็กว่าเจอ Wi-Fi บ้านหรือ Wi-Fi โรงเรียนหรือไม่',
+          },
+          {
+            code: '    if (wifiMulti.run() == WL_CONNECTED) { connected = true; break; }',
+            explain: 'ถ้าเจอตัวใดตัวหนึ่งและเชื่อมต่อสำเร็จ ให้ออกจากลูปทันที!',
+          },
+          {
+            code: '    delay(400);',
+            explain: 'รอสั้นๆ ก่อนตรวจซ้ำ',
+          },
+          {
+            code: '  }',
+            explain: 'จบการลองต่อ Wi-Fi ประจำ',
+          },
+        ]
+      : []),
+    {
+      code: '  if (!connected) {',
+      explain: 'ถ้าไม่พบ Wi-Fi ประจำ (หรือเพิ่งย้ายไปสถานที่ใหม่/Hotspot) ให้ใช้ WiFiManager',
     },
     {
-      code: '  wm.setConfigPortalTimeout(180);',
+      code: '    wm.setConnectTimeout(15);',
+      explain: 'ลองต่อ Wi-Fi ที่เคยเลือกจากมือถือไม่เกิน 15 วินาที',
+    },
+    {
+      code: '    wm.setConfigPortalTimeout(180);',
       explain: 'เปิดหน้าตั้งค่า Wi-Fi นาน 3 นาที ถ้ายังไม่มีคนตั้งค่าจะรีบูตลองต่อใหม่อัตโนมัติ',
     },
     {
-      code: '  bool connected = wm.autoConnect("OV5640-Setup", "12345678");',
-      explain: 'ถ้าต่อ Wi-Fi เดิมไม่ได้ บอร์ดจะปล่อย Wi-Fi ชื่อ OV5640-Setup (รหัส 12345678) ให้มือถือเข้าไปเลือก PSUWIT WIFI หรือ Hotspot ได้เลย',
+      code: '    connected = wm.autoConnect("OV5640-Setup", "12345678");',
+      explain: 'ปล่อย Wi-Fi ชื่อ OV5640-Setup (รหัส 12345678) ให้มือถือเข้าไปเลือก Wi-Fi ใหม่ (ถ้าเป็น Open Wi-Fi ให้เว้นช่องรหัสผ่านว่างไว้แล้วกด Save)',
+    },
+    {
+      code: '  }',
+      explain: 'จบการเชื่อมต่อ Wi-Fi',
     },
     {
       code: '  if (!connected) {',

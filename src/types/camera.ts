@@ -135,6 +135,8 @@ export interface ExportConfig {
   bridgePort: number;
   wifiSsid: string;
   wifiPassword: string;
+  secondaryWifiSsid?: string;
+  secondaryWifiPassword?: string;
   webPin: string;
   webPinHash: string;
   apiToken: string;

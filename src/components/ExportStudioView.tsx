@@ -519,6 +519,69 @@ export function ExportStudioView({
                 />
               </div>
 
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  Wi-Fi บ้าน (สำหรับ .ino — ไม่บังคับ)
+                </label>
+                <input
+                  type="text"
+                  value={config.wifiSsid}
+                  onChange={(e) =>
+                    onChangeConfig({ ...config, wifiSsid: e.target.value })
+                  }
+                  placeholder="เช่น Sujiraporn_2.4GHz"
+                  className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  รหัส Wi-Fi บ้าน (เว้นว่างถ้า Open)
+                </label>
+                <input
+                  type="password"
+                  value={config.wifiPassword}
+                  onChange={(e) =>
+                    onChangeConfig({ ...config, wifiPassword: e.target.value })
+                  }
+                  placeholder="รหัสผ่าน Wi-Fi บ้าน"
+                  className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  Wi-Fi โรงเรียน/จุดที่ 2 (สำหรับ .ino)
+                </label>
+                <input
+                  type="text"
+                  value={config.secondaryWifiSsid || ''}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      secondaryWifiSsid: e.target.value,
+                    })
+                  }
+                  placeholder="เช่น PSUWIT WIFI"
+                  className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  รหัส Wi-Fi จุดที่ 2 (Open ให้เว้นว่าง)
+                </label>
+                <input
+                  type="password"
+                  value={config.secondaryWifiPassword || ''}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      secondaryWifiPassword: e.target.value,
+                    })
+                  }
+                  placeholder="เว้นว่างสำหรับ Open Wi-Fi"
+                  className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 text-slate-100"
+                />
+              </div>
+
               <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-2 pt-1">
                 <span className="text-slate-400">รุ่นขา Pinout ESP32-S3:</span>
                 {(
